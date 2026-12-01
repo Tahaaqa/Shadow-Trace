@@ -1,9 +1,10 @@
 import { createApp } from "./app";
 import { connectDb } from "./config/db";
-import { env } from "./config/env";
+import { env, validateEnv } from "./config/env";
 import { models } from "./models";
 
 const start = async (): Promise<void> => {
+  validateEnv();
   await connectDb();
   await Promise.all(Object.values(models).map((model) => model.init()));
   console.log("Models initialized, indexes ready");

@@ -1,0 +1,11 @@
+process.env.NODE_ENV = "test";
+process.env.PORT = "3001";
+process.env.MONGODB_URI = process.env.MONGODB_URI || "mongodb://mongodb:27017/shadowtrace_test";
+process.env.JWT_ACCESS_SECRET = "test_access_secret_32_chars_minimum_aaaa";
+process.env.JWT_REFRESH_SECRET = "test_refresh_secret_32_chars_minimum_bbb";
+process.env.JWT_ACCESS_TTL = "15m";
+process.env.JWT_REFRESH_TTL = "7d";
+process.env.CORS_ORIGIN = "http://localhost:4200";
+process.env.AUTH_RATE_LIMIT_MAX = "1000";
+process.env.AUTH_RATE_LIMIT_WINDOW_MS = "900000";
+process.env.BCRYPT_COST = "4";

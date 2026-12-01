@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { connectDb } from "../config/db";
-import { env, validateEnv } from "../config/env";
+import { validateEnv } from "../config/env";
 import { Edge, Entity, Event, Finding, Investigation, User } from "../models";
 import { hashPassword } from "../utils/auth";
 import { deleteInvestigationData } from "../utils/investigation";
@@ -34,7 +34,7 @@ const upsertUser = async (email: string, password: string, role: "admin" | "inve
   });
 };
 
-const seed = async (): Promise<void> => {
+export const runSeed = async (): Promise<void> => {
   if (process.env.NODE_ENV === "production") {
     throw new Error("Seed script must not run when NODE_ENV=production");
   }
@@ -46,16 +46,11 @@ const seed = async (): Promise<void> => {
     process.env.SEED_INVESTIGATOR_PASSWORD
   );
 
-  await connectDb();
-  await Promise.all(Object.values({ User, Investigation, Entity, Edge, Finding, Event }).map((m) => m.init()));
-
   await upsertUser("admin@shadowtrace.test", adminPassword, "admin");
   const investigator = await upsertUser("investigator@shadowtrace.test", investigatorPassword, "investigator");
 
   const existingSeeds = await Investigation.find({
-    ownerId: investigator._id,
     label: "Synthetic demo",
-    inputType: "email",
     inputValue: "synthetic.user@example.com",
   });
   for (const inv of existingSeeds) {
@@ -166,12 +161,20 @@ const seed = async (): Promise<void> => {
   console.log(`Seed complete: investigation ${investigation._id.toString()}`);
 };
 
-seed()
-  .catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error("Seed failed:", message);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await mongoose.connection.close().catch(() => undefined);
-  });
+const isDirectRun = require.main === module;
+
+if (isDirectRun) {
+  (async () => {
+    await connectDb();
+    await Promise.all(Object.values({ User, Investigation, Entity, Edge, Finding, Event }).map((m) => m.init()));
+    await runSeed();
+  })()
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("Seed failed:", message);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await mongoose.connection.close().catch(() => undefined);
+    });
+}

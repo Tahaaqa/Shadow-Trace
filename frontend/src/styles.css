@@ -1,1 +1,16 @@
-/* You can add global styles to this file, and also import other style files */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Arial, sans-serif; color: #111827; background: #f7f7f8; }
+a { color: #0f766e; }
+input, select, button { font: inherit; }
+input, select { width: 100%; padding: 0.55rem; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; }
+button { padding: 0.55rem 0.9rem; border: 1px solid #334155; background: #fff; border-radius: 4px; cursor: pointer; }
+button[disabled] { opacity: 0.6; cursor: not-allowed; }
+.card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+.error { color: #b91c1c; margin: 0.5rem 0; }
+.muted { color: #6b7280; }
+.row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.row > * { flex: 1 1 220px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 0.5rem; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top; }
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+@media (max-width: 700px) { th, td { font-size: 0.9rem; } }

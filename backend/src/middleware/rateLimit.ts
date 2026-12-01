@@ -8,3 +8,11 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: "Too many requests, please try again later." },
 });
+
+export const apiRateLimiter = rateLimit({
+  windowMs: env.apiRateLimitWindowMs,
+  max: env.apiRateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many requests, please try again later." },
+});

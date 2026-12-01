@@ -9,3 +9,5 @@ process.env.CORS_ORIGIN = "http://localhost:4200";
 process.env.AUTH_RATE_LIMIT_MAX = "1000";
 process.env.AUTH_RATE_LIMIT_WINDOW_MS = "900000";
 process.env.BCRYPT_COST = "4";
+process.env.API_RATE_LIMIT_MAX = "1000";
+process.env.API_RATE_LIMIT_WINDOW_MS = "900000";

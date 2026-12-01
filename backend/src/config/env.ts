@@ -19,6 +19,8 @@ export const env = {
   authRateLimitMax: asInt(process.env.AUTH_RATE_LIMIT_MAX, 10),
   authRateLimitWindowMs: asInt(process.env.AUTH_RATE_LIMIT_WINDOW_MS, 900000),
   bcryptCost: asInt(process.env.BCRYPT_COST, 12),
+  apiRateLimitMax: asInt(process.env.API_RATE_LIMIT_MAX, 300),
+  apiRateLimitWindowMs: asInt(process.env.API_RATE_LIMIT_WINDOW_MS, 900000),
 };
 
 export const validateEnv = (): void => {

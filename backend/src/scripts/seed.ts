@@ -1,9 +1,10 @@
-import mongoose from "mongoose";
+﻿import mongoose from "mongoose";
 import { connectDb } from "../config/db";
 import { validateEnv } from "../config/env";
 import { Edge, Entity, Event, Finding, Investigation, User } from "../models";
 import { hashPassword } from "../utils/auth";
 import { deleteInvestigationData } from "../utils/investigation";
+import { normalizeValue, upsertEdge, upsertEntity } from "../services/graph.service";
 
 const requireSeedPassword = (name: string, value: string | undefined): string => {
   if (!value || value.length < 12 || value.startsWith("replace-me")) {
@@ -34,7 +35,7 @@ const upsertUser = async (email: string, password: string, role: "admin" | "inve
   });
 };
 
-export const runSeed = async (): Promise<void> => {
+export const seedAll = async (): Promise<void> => {
   if (process.env.NODE_ENV === "production") {
     throw new Error("Seed script must not run when NODE_ENV=production");
   }
@@ -62,23 +63,15 @@ export const runSeed = async (): Promise<void> => {
     ownerId: investigator._id,
     label: "Synthetic demo",
     inputType: "email",
-    inputValue: "synthetic.user@example.com",
+    inputValue: normalizeValue("email", "synthetic.user@example.com"),
     status: "created",
     createdAt: now,
     completedAt: now,
   });
 
-  const mkEntity = async (type: string, value: string, confidence = 0.9) =>
-    Entity.create({
-      investigationId: investigation._id,
-      type,
-      value,
-      normalizedValue: value.toLowerCase(),
-      confidence,
-      firstSeenAt: now,
-      lastSeenAt: now,
-      metadata: { synthetic: true },
-    });
+  const invId = investigation._id.toString();
+  const mkEntity = (type: string, value: string, confidence = 0.9) =>
+    upsertEntity(invId, { type, value, confidence, metadata: { synthetic: true } });
 
   const seedEmail = await mkEntity("email", "synthetic.user@example.com", 1);
   const username1 = await mkEntity("username", "synthetic_user", 0.92);
@@ -90,27 +83,7 @@ export const runSeed = async (): Promise<void> => {
   const breach = await mkEntity("breach", "Synthetic Breach 2026", 0.93);
   const ip = await mkEntity("ip", "192.0.2.42", 0.8);
 
-  const mkEdge = async (from: any, to: any, relationship: string, confidence = 0.85) =>
-    Edge.create({
-      investigationId: investigation._id,
-      fromEntityId: from._id,
-      toEntityId: to._id,
-      relationship,
-      confidence,
-      evidenceIds: [],
-      firstSeenAt: now,
-    });
-
-  await mkEdge(seedEmail, username1, "USES_EMAIL", 0.9);
-  await mkEdge(seedEmail, username2, "USES_EMAIL", 0.82);
-  await mkEdge(username1, domain, "OWNS_DOMAIN", 0.7);
-  await mkEdge(username1, profile1, "HAS_PROFILE", 0.91);
-  await mkEdge(username1, profile2, "HAS_PROFILE", 0.88);
-  await mkEdge(username2, profile3, "HAS_PROFILE", 0.86);
-  await mkEdge(seedEmail, breach, "FOUND_IN_BREACH", 0.95);
-  await mkEdge(domain, ip, "OWNS_DOMAIN", 0.6);
-
-  await Finding.create([
+  const findings = await Finding.create([
     {
       investigationId: investigation._id,
       entityId: seedEmail._id,
@@ -149,6 +122,20 @@ export const runSeed = async (): Promise<void> => {
     },
   ]);
 
+  const [breachFinding, profileFinding, domainFinding] = findings;
+
+  const mkEdge = (from: any, to: any, relationship: string, confidence = 0.85, evidenceId?: string) =>
+    upsertEdge(invId, from._id.toString(), to._id.toString(), relationship, { confidence, evidenceId });
+
+  await mkEdge(seedEmail, username1, "USES_EMAIL", 0.9);
+  await mkEdge(seedEmail, username2, "USES_EMAIL", 0.82);
+  await mkEdge(username1, domain, "OWNS_DOMAIN", 0.7, domainFinding?._id.toString());
+  await mkEdge(username1, profile1, "HAS_PROFILE", 0.91, profileFinding?._id.toString());
+  await mkEdge(username1, profile2, "HAS_PROFILE", 0.88);
+  await mkEdge(username2, profile3, "HAS_PROFILE", 0.86);
+  await mkEdge(seedEmail, breach, "FOUND_IN_BREACH", 0.95, breachFinding?._id.toString());
+  await mkEdge(domain, ip, "OWNS_DOMAIN", 0.6, domainFinding?._id.toString());
+
   await Event.create([
     { investigationId: investigation._id, type: "SCAN_STARTED", payload: { synthetic: true }, createdAt: now },
     { investigationId: investigation._id, type: "ENTITY_DISCOVERED", payload: { entityType: "email", synthetic: true }, createdAt: now },
@@ -161,13 +148,15 @@ export const runSeed = async (): Promise<void> => {
   console.log(`Seed complete: investigation ${investigation._id.toString()}`);
 };
 
+export const runSeed = seedAll;
+
 const isDirectRun = require.main === module;
 
 if (isDirectRun) {
   (async () => {
     await connectDb();
     await Promise.all(Object.values({ User, Investigation, Entity, Edge, Finding, Event }).map((m) => m.init()));
-    await runSeed();
+    await seedAll();
   })()
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);

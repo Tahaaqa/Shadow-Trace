@@ -1,5 +1,5 @@
-import { Edge, Entity, Event, Finding, Investigation, Scan, User } from "../src/models";
-import { runSeed } from "../src/scripts/seed";
+﻿import { Edge, Entity, Event, Finding, Investigation, Scan, User } from "../src/models";
+import { seedAll } from "../src/scripts/seed";
 
 const assertNoOrphans = async (investigationId: string) => {
   expect(await Entity.countDocuments({ investigationId })).toBe(0);
@@ -23,14 +23,14 @@ describe("seed", () => {
   });
 
   test("seed is idempotent and leaves no orphans, even after investigator recreation", async () => {
-    await runSeed();
-    await runSeed();
+    await seedAll();
+    await seedAll();
 
     let demos = await Investigation.find({ label: "Synthetic demo", inputValue: "synthetic.user@example.com" });
     expect(demos).toHaveLength(1);
 
     await User.deleteOne({ email: "investigator@shadowtrace.test" });
-    await runSeed();
+    await seedAll();
 
     demos = await Investigation.find({ label: "Synthetic demo", inputValue: "synthetic.user@example.com" });
     expect(demos).toHaveLength(1);
@@ -48,8 +48,6 @@ describe("seed", () => {
       }
     }
 
-    // ensure no orphaned children exist for any non-existent demo investigation ids is implicit via single demo;
-    // also verify total child counts belong only to the one demo
     expect(await Entity.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
     expect(await Edge.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
     expect(await Finding.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);

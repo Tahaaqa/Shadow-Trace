@@ -7,12 +7,15 @@ import {
   getInvestigation,
   listInvestigations,
 } from "../controllers/investigations.controller";
+import { getEntity, getGraph } from "../controllers/graph.controller";
 
 const router = Router();
 
 router.use(authenticate, requireRole("investigator"));
 router.post("/", createInvestigation);
 router.get("/", listInvestigations);
+router.get("/:id/graph", getGraph);
+router.get("/:id/entities/:entityId", getEntity);
 router.get("/:id", getInvestigation);
 router.delete("/:id", deleteInvestigation);
 

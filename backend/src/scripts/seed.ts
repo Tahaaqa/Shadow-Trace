@@ -5,6 +5,7 @@ import { Edge, Entity, Event, Finding, Investigation, User } from "../models";
 import { hashPassword } from "../utils/auth";
 import { deleteInvestigationData } from "../utils/investigation";
 import { normalizeValue, upsertEdge, upsertEntity } from "../services/graph.service";
+import { recordScoreAndRecommendationEvents } from "../services/scan.service";
 
 const requireSeedPassword = (name: string, value: string | undefined): string => {
   if (!value || value.length < 12 || value.startsWith("replace-me")) {
@@ -142,8 +143,9 @@ export const seedAll = async (): Promise<void> => {
     { investigationId: investigation._id, type: "ENTITY_DISCOVERED", payload: { entityType: "username", synthetic: true }, createdAt: now },
     { investigationId: investigation._id, type: "RELATIONSHIP_INFERRED", payload: { relationship: "HAS_PROFILE", synthetic: true }, createdAt: now },
     { investigationId: investigation._id, type: "BREACH_FOUND", payload: { synthetic: true }, createdAt: now },
-    { investigationId: investigation._id, type: "SCORE_CHANGED", payload: { from: 0, to: 42, synthetic: true }, createdAt: now },
   ]);
+
+  await recordScoreAndRecommendationEvents(investigation._id.toString());
 
   console.log(`Seed complete: investigation ${investigation._id.toString()}`);
 };

@@ -1,4 +1,4 @@
-﻿import { computeScore, hasScoreChanged } from "../src/services/scoring/score";
+import { computeScore, hasScoreChanged } from "../src/services/scoring/score";
 import { generateRecommendations } from "../src/services/scoring/recommendations";
 import { getBand } from "../src/services/scoring/scoring.config";
 
@@ -78,6 +78,37 @@ describe("scoring", () => {
     expect(result.value).toBeLessThanOrEqual(100);
   });
 
+  test("3b. regression: fixed fixture score and five component values unchanged by recommendation patch", () => {
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    const result = computeScore({
+      seedEntityId: "e1",
+      now,
+      entities: [
+        { _id: "e1", type: "email", value: "a@example.com", confidence: 1 },
+        { _id: "e2", type: "username", value: "u", confidence: 1 },
+        { _id: "e3", type: "profile", value: "https://profiles.example.com/u", confidence: 1 },
+        { _id: "e4", type: "domain", value: "example.com", confidence: 1 },
+      ],
+      edges: [
+        { _id: "ed1", fromEntityId: "e1", toEntityId: "e2", relationship: "USES_EMAIL", confidence: 0.8 },
+        { _id: "ed2", fromEntityId: "e2", toEntityId: "e3", relationship: "HAS_PROFILE", confidence: 0.7 },
+      ],
+      findings: [
+        { _id: "f1", entityId: "e1", category: "breach", severity: "high", title: "b", source: "s1", confidence: 1, discoveredAt: "2026-01-01T00:00:00.000Z" },
+        { _id: "f2", entityId: "e3", category: "exposure", severity: "medium", title: "e", source: "s2", confidence: 0.8, discoveredAt: "2026-01-01T00:00:00.000Z" },
+        { _id: "f3", entityId: "e4", category: "infrastructure", severity: "low", title: "i", source: "s3", confidence: 0.6, discoveredAt: "2026-01-01T00:00:00.000Z" },
+      ],
+    });
+    expect(result.value).toBe(63);
+    expect(result.components.map((c) => [c.key, Number(c.value.toFixed(6))])).toEqual([
+      ["breach", 75],
+      ["linkability", 20.148378],
+      ["sensitivity", 90],
+      ["visibility", 33.333333],
+      ["recency", 100],
+    ]);
+  });
+
   test("4. monotonic: adding critical breach never lowers; lowering confidence never raises", () => {
     const now = new Date("2026-01-01T00:00:00Z");
     const base = computeScore({ now, seedEntityId: "s", entities: [{ _id: "s", type: "email", value: "a@example.com", confidence: 1 }], edges: [], findings: [{ _id: "f1", category: "exposure", severity: "low", confidence: 0.5, source: "s1", discoveredAt: now, title: "t" }] });
@@ -154,18 +185,21 @@ describe("scoring", () => {
     expect(hasScoreChanged(prevPayload, { ...base, components: changed.components as any })).toBe(true);
   });
 
-  test("8. recommendations: refs exist, high-severity breach gives high, capped 20, stable unique", () => {
+  test("8. recommendations: refs exist, high-severity breach gives high, capped 20, stable unique, grouped by ruleId", () => {
     const findings = Array.from({ length: 25 }).map((_, i) => ({ _id: `f${i}`, entityId: `e${i}`, category: "breach", severity: i === 0 ? "critical" : "low", confidence: 1, source: "s1", title: "b", sourceUrl: "https://example.com/x" }));
     const entities = findings.map((f) => ({ _id: f.entityId, type: "email", value: `u${f.entityId}@example.com`, confidence: 1 }));
     const recs = generateRecommendations({ findings, entities, edges: [], seedEntityId: "e0" });
     expect(recs.length).toBeLessThanOrEqual(20);
     expect(new Set(recs.map((r) => r.id)).size).toBe(recs.length);
+    expect(new Set(recs.map((r) => r.ruleId)).size).toBe(recs.length);
+    for (const r of recs) expect(r.id).toBe(r.ruleId);
     expect(recs.some((r) => r.priority === "high")).toBe(true);
     const findingIds = new Set(findings.map((f) => f._id));
     const entityIds = new Set(entities.map((e) => e._id));
     for (const r of recs) {
       for (const id of r.findingIds) expect(findingIds.has(id)).toBe(true);
       for (const id of r.entityIds) expect(entityIds.has(id)).toBe(true);
+      expect(r.affectedCount).toBe(r.findingIds.length + r.entityIds.length);
     }
     const recs2 = generateRecommendations({ findings, entities, edges: [], seedEntityId: "e0" });
     expect(recs2.map((r) => r.id)).toEqual(recs.map((r) => r.id));

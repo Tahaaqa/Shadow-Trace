@@ -1,4 +1,4 @@
-﻿import mongoose from "mongoose";
+import mongoose from "mongoose";
 import { createHash } from "node:crypto";
 import { env } from "../config/env";
 import { Edge, Entity, Event, Finding, Investigation, Scan } from "../models";
@@ -50,7 +50,11 @@ export const recoverInterruptedScans = async (): Promise<number> => {
   return runningScans.length;
 };
 
-const hashIds = (ids: string[]): string => createHash("sha256").update(ids.join("|")).digest("hex");
+export const recommendationHashInput = (recommendations: Array<{ ruleId: string; priority: string; affectedCount: number }>): string[] =>
+  recommendations.map((r) => `${r.ruleId}:${r.priority}:${r.affectedCount}`).sort();
+
+export const hashRecommendationState = (recommendations: Array<{ ruleId: string; priority: string; affectedCount: number }>): string =>
+  createHash("sha256").update(recommendationHashInput(recommendations).join("|")).digest("hex");
 const componentsMap = (components: any[]) => {
   const out: Record<string, number> = {};
   for (const c of components || []) out[c.key] = c.value;
@@ -102,8 +106,7 @@ export const recordScoreAndRecommendationEvents = async (
 
   if (signal?.aborted) return { scoreChanged, recommendationChanged: false };
   const recommendations = generateRecommendations({ findings, entities, edges, seedEntityId });
-  const ids = recommendations.map((r) => r.id);
-  const idsHash = hashIds(ids);
+  const idsHash = hashRecommendationState(recommendations);
   const lastRecEvent = await Event.findOne({ investigationId, type: "RECOMMENDATION_GENERATED" }).sort({ createdAt: -1, _id: -1 }).lean();
   let recommendationChanged = false;
   const prevHash = String((lastRecEvent?.payload as any)?.idsHash ?? "");

@@ -1,9 +1,11 @@
-import request from "supertest";
+﻿import request from "supertest";
 import { app, registerAndLogin } from "./helpers";
 import { env } from "../src/config/env";
 import { Edge, Entity, Event, Finding, Investigation } from "../src/models";
 import { seedAll } from "../src/scripts/seed";
 import { computeScore } from "../src/services/scoring/score";
+import { generateRecommendations } from "../src/services/scoring/recommendations";
+import { recommendationHashInput, hashRecommendationState } from "../src/services/scan.service";
 
 const waitForScan = async (token: string, scanId: string, timeoutMs = 5000) => {
   const start = Date.now();
@@ -84,7 +86,7 @@ describe("report and scan scoring integration", () => {
     expect(await Event.countDocuments({ investigationId: inv._id, type: "RECOMMENDATION_GENERATED" })).toBe(0);
   });
 
-  test("11. report endpoint shape, ownership 404, malformed 404, no forbidden fields, bad sourceUrl null", async () => {
+  test("11. report endpoint shape, ownership 404, malformed 404, no forbidden fields, bad sourceUrl null, recommendations grouped", async () => {
     const token = await auth("r11@example.com");
     const other = await auth("r11b@example.com");
     const inv = await createInvestigation(token, "report@example.com");
@@ -100,6 +102,14 @@ describe("report and scan scoring integration", () => {
     expect(Math.abs(sum - res.body.score.components.reduce((s: number, c: any) => s + c.weighted, 0))).toBeLessThanOrEqual(1e-6);
     expect(res.body.disclaimer).toMatch(/Estimated, probabilistic/);
     expect(res.body.mode).toBe("synthetic");
+
+    for (const r of res.body.recommendations) {
+      expect(r.id).toBe(r.ruleId);
+      expect(typeof r.affectedCount).toBe("number");
+      expect(r.affectedCount).toBe(r.findingIds.length + r.entityIds.length);
+    }
+    expect(new Set(res.body.recommendations.map((r: any) => r.title)).size).toBe(res.body.recommendations.length);
+    expect(new Set(res.body.recommendations.map((r: any) => r.ruleId)).size).toBe(res.body.recommendations.length);
 
     const body = JSON.stringify(res.body);
     expect(body).not.toMatch(/rawReference/);
@@ -146,7 +156,6 @@ describe("report and scan scoring integration", () => {
     const token = await auth("rc@example.com");
     const inv = await createInvestigation(token, "breach-event@example.com");
     const invId = inv._id;
-    // Seed a non-breach finding manually and then run a scan that upserts same keys? easier: spy provider to return controlled findings.
     const { SyntheticProvider } = await import("../src/providers/synthetic.provider");
     jest.spyOn(SyntheticProvider.prototype, "run").mockResolvedValueOnce({
       entities: [{ type: "email", value: "breach-event@example.com", confidence: 1 }, { type: "profile", value: "https://profiles.example.com/x", confidence: 0.8 }],
@@ -170,5 +179,97 @@ describe("report and scan scoring integration", () => {
     await waitForScan(token, s2.body.scanId);
     expect(await Event.countDocuments({ investigationId: invId, type: "BREACH_FOUND", "payload.key": "b1" })).toBe(1);
     expect(await Event.countDocuments({ investigationId: invId, type: "BREACH_FOUND", "payload.key": "exp1" })).toBe(0);
+  });
+});
+
+describe("recommendation grouping and hash", () => {
+  test("1. no two recommendations share a ruleId or a title", () => {
+    const findings = [
+      { _id: "f1", entityId: "e1", category: "breach", severity: "critical", confidence: 1, source: "s1", title: "b1", sourceUrl: "https://a.example.com" },
+      { _id: "f2", entityId: "e1", category: "breach", severity: "high", confidence: 1, source: "s2", title: "b2", sourceUrl: "https://b.example.com" },
+      { _id: "f3", entityId: "p1", category: "exposure", severity: "medium", confidence: 0.8, source: "s3", title: "p1", sourceUrl: "https://p.example.com" },
+    ];
+    const entities = [{ _id: "e1", type: "email", value: "a@example.com", confidence: 1 }, { _id: "p1", type: "profile", value: "https://p.example.com/u", confidence: 1 }];
+    const recs = generateRecommendations({ findings, entities, edges: [], seedEntityId: "e1" });
+    expect(new Set(recs.map((r) => r.ruleId)).size).toBe(recs.length);
+    expect(new Set(recs.map((r) => r.title)).size).toBe(recs.length);
+  });
+
+  test("2. two breach findings give ONE credential-reset recommendation containing both findingIds", () => {
+    const findings = [
+      { _id: "f1", entityId: "e1", category: "breach", severity: "high", confidence: 1, source: "s1", title: "b1" },
+      { _id: "f2", entityId: "e1", category: "breach", severity: "critical", confidence: 1, source: "s2", title: "b2" },
+    ];
+    const entities = [{ _id: "e1", type: "email", value: "a@example.com", confidence: 1 }];
+    const recs = generateRecommendations({ findings, entities, edges: [], seedEntityId: "e1" });
+    const reset = recs.filter((r) => r.ruleId === "breach-credential-reset");
+    expect(reset).toHaveLength(1);
+    expect(reset[0].findingIds).toEqual(["f1", "f2"]);
+    expect(reset[0].title).toBe("Reset breached credentials and enable MFA");
+    expect(reset[0].title).not.toContain("b1");
+    expect(reset[0].title).not.toContain("b2");
+  });
+
+  test("3. grouped priority is highest among grouped items", () => {
+    const findings = [
+      { _id: "f1", entityId: "p1", category: "exposure", severity: "low", confidence: 0.5, source: "s1", title: "p1" },
+      { _id: "f2", entityId: "p2", category: "exposure", severity: "high", confidence: 0.8, source: "s2", title: "p2" },
+    ];
+    const entities = [{ _id: "p1", type: "profile", value: "https://profiles.example.com/1", confidence: 1 }, { _id: "p2", type: "profile", value: "https://profiles.example.com/2", confidence: 1 }];
+    const recs = generateRecommendations({ findings, entities, edges: [], seedEntityId: null });
+    const p = recs.find((r) => r.ruleId === "exposure-profile-privacy");
+    expect(p?.priority).toBe("medium");
+  });
+
+  test("4. findingIds and entityIds sorted, unique, exist in investigation", () => {
+    const findings = [
+      { _id: "f2", entityId: "e2", category: "breach", severity: "high", confidence: 1, source: "s1", title: "b2" },
+      { _id: "f1", entityId: "e1", category: "breach", severity: "high", confidence: 1, source: "s2", title: "b1" },
+      { _id: "f1", entityId: "e1", category: "breach", severity: "high", confidence: 1, source: "s2", title: "dup" },
+    ];
+    const entities = [{ _id: "e2", type: "email", value: "b@example.com", confidence: 1 }, { _id: "e1", type: "email", value: "a@example.com", confidence: 1 }];
+    const recs = generateRecommendations({ findings, entities, edges: [], seedEntityId: "e1" });
+    const validF = new Set(["f1", "f2"]);
+    const validE = new Set(["e1", "e2"]);
+    for (const r of recs) {
+      expect(r.findingIds).toEqual([...r.findingIds].sort());
+      expect(r.entityIds).toEqual([...r.entityIds].sort());
+      expect(new Set(r.findingIds).size).toBe(r.findingIds.length);
+      expect(new Set(r.entityIds).size).toBe(r.entityIds.length);
+      for (const id of r.findingIds) expect(validF.has(id)).toBe(true);
+      for (const id of r.entityIds) expect(validE.has(id)).toBe(true);
+      expect(r.affectedCount).toBe(r.findingIds.length + r.entityIds.length);
+    }
+  });
+
+  test("5. host names: at most 3 listed then and N more; javascript/malformed never produce host", () => {
+    const findings = [
+      { _id: "f1", entityId: "p1", category: "exposure", severity: "low", confidence: 1, source: "s", title: "t", sourceUrl: "https://z.example.com/a" },
+      { _id: "f2", entityId: "p1", category: "exposure", severity: "low", confidence: 1, source: "s", title: "t", sourceUrl: "https://a.example.com/a" },
+      { _id: "f3", entityId: "p1", category: "exposure", severity: "low", confidence: 1, source: "s", title: "t", sourceUrl: "https://m.example.com/a" },
+      { _id: "f4", entityId: "p1", category: "exposure", severity: "low", confidence: 1, source: "s", title: "t", sourceUrl: "https://b.example.com/a" },
+      { _id: "f5", entityId: "p1", category: "exposure", severity: "low", confidence: 1, source: "s", title: "t", sourceUrl: "javascript:alert(1)" },
+      { _id: "f6", entityId: "p1", category: "exposure", severity: "low", confidence: 1, source: "s", title: "t", sourceUrl: "not a url" },
+    ];
+    const entities = [{ _id: "p1", type: "profile", value: "https://profiles.example.com/u", confidence: 1 }];
+    const recs = generateRecommendations({ findings, entities, edges: [], seedEntityId: null });
+    const r = recs.find((x) => x.ruleId === "exposure-profile-privacy")!;
+    expect(r.description).toContain("a.example.com, b.example.com, m.example.com, and 1 more");
+    expect(r.description).not.toContain("javascript");
+    expect(r.description).not.toContain("not a url");
+  });
+
+  test("hash binding: sorted ruleId:priority:affectedCount; priority rise and extra affected finding change hash; identical input same", () => {
+    const base = [{ ruleId: "r1", priority: "medium", affectedCount: 1 }];
+    const prioRise = [{ ruleId: "r1", priority: "high", affectedCount: 1 }];
+    const moreAffected = [{ ruleId: "r1", priority: "medium", affectedCount: 2 }];
+    expect(hashRecommendationState(base)).not.toBe(hashRecommendationState(prioRise));
+    expect(hashRecommendationState(base)).not.toBe(hashRecommendationState(moreAffected));
+    expect(hashRecommendationState(base)).toBe(hashRecommendationState([{ ...base[0] }]));
+    expect(recommendationHashInput(base)).toEqual(["r1:medium:1"]);
+    expect(recommendationHashInput([
+      { ruleId: "b", priority: "low", affectedCount: 10 },
+      { ruleId: "a", priority: "high", affectedCount: 2 },
+    ])).toEqual(["a:high:2", "b:low:10"]);
   });
 });

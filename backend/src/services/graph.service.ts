@@ -13,6 +13,11 @@ export interface UpsertEdgeInput {
   evidenceId?: string;
 }
 
+export interface UpsertStatus<T> {
+  doc: T;
+  created: boolean;
+}
+
 const isDuplicateKeyError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && (error as { code?: number }).code === 11000;
 
@@ -45,7 +50,19 @@ export const normalizeValue = (type: string, value: string): string => {
   return trimmed;
 };
 
-export const upsertEntity = async (investigationId: string, input: UpsertEntityInput) => {
+const wasUpserted = (result: unknown): boolean => {
+  if (!result || typeof result !== "object") return false;
+  const r = result as Record<string, unknown>;
+  const lastErrorObject = r.lastErrorObject as Record<string, unknown> | undefined;
+  if (lastErrorObject && lastErrorObject.upserted) return true;
+  if (r.upsertedCount === 1) return true;
+  return false;
+};
+
+export const upsertEntityWithStatus = async (
+  investigationId: string,
+  input: UpsertEntityInput
+): Promise<UpsertStatus<any>> => {
   if (input.confidence < 0 || input.confidence > 1) {
     throw new Error("confidence must be between 0 and 1");
   }
@@ -70,28 +87,40 @@ export const upsertEntity = async (investigationId: string, input: UpsertEntityI
       metadata: input.metadata ?? {},
     },
   };
-  const options = { upsert: true, new: true, setDefaultsOnInsert: true } as const;
+  const options = {
+    upsert: true,
+    new: true,
+    setDefaultsOnInsert: true,
+    includeResultMetadata: true,
+  } as any;
 
   try {
-    const entity = await Entity.findOneAndUpdate(filter, update, options);
-    if (!entity) throw new Error("Failed to upsert entity");
-    return entity;
+    const result: any = await Entity.findOneAndUpdate(filter, update, options);
+    const doc = result?.value ?? result;
+    const created = wasUpserted(result);
+    if (!doc) throw new Error("Failed to upsert entity");
+    return { doc, created };
   } catch (error) {
     if (isDuplicateKeyError(error)) {
       const existing = await Entity.findOne(filter);
-      if (existing) return existing;
+      if (existing) return { doc: existing, created: false };
     }
     throw error;
   }
 };
 
-export const upsertEdge = async (
+export const upsertEntity = async (investigationId: string, input: UpsertEntityInput) => {
+  const { doc } = await upsertEntityWithStatus(investigationId, input);
+  return doc;
+};
+
+export const upsertEdgeWithStatus = async (
   investigationId: string,
   fromEntityId: string,
   toEntityId: string,
   relationship: string,
   input: UpsertEdgeInput
-) => {
+): Promise<UpsertStatus<any>> => {
   if (input.confidence < 0 || input.confidence > 1) {
     throw new Error("confidence must be between 0 and 1");
   }
@@ -127,17 +156,35 @@ export const upsertEdge = async (
   if (input.evidenceId) {
     update.$addToSet = { evidenceIds: new mongoose.Types.ObjectId(input.evidenceId) };
   }
-  const options = { upsert: true, new: true, setDefaultsOnInsert: true } as const;
+  const options = {
+    upsert: true,
+    new: true,
+    setDefaultsOnInsert: true,
+    includeResultMetadata: true,
+  } as any;
 
   try {
-    const edge = await Edge.findOneAndUpdate(filter, update, options);
-    if (!edge) throw new Error("Failed to upsert edge");
-    return edge;
+    const result: any = await Edge.findOneAndUpdate(filter, update, options);
+    const doc = result?.value ?? result;
+    const created = wasUpserted(result);
+    if (!doc) throw new Error("Failed to upsert edge");
+    return { doc, created };
   } catch (error) {
     if (isDuplicateKeyError(error)) {
       const existing = await Edge.findOne(filter);
-      if (existing) return existing;
+      if (existing) return { doc: existing, created: false };
     }
     throw error;
   }
+};
+
+export const upsertEdge = async (
+  investigationId: string,
+  fromEntityId: string,
+  toEntityId: string,
+  relationship: string,
+  input: UpsertEdgeInput
+) => {
+  const { doc } = await upsertEdgeWithStatus(investigationId, fromEntityId, toEntityId, relationship, input);
+  return doc;
 };

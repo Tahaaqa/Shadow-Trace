@@ -9,6 +9,7 @@ import adminRoutes from "./routes/admin.routes";
 import authRoutes from "./routes/auth.routes";
 import healthRoutes from "./routes/health.routes";
 import investigationsRoutes from "./routes/investigations.routes";
+import scansRoutes from "./routes/scans.routes";
 
 export const createApp = (): Application => {
   const app = express();
@@ -27,11 +28,13 @@ export const createApp = (): Application => {
   app.use("/api/auth/login", authRateLimiter);
   app.use("/api/auth/refresh", authRateLimiter);
   app.use("/api/investigations", apiRateLimiter);
+  app.use("/api/scans", apiRateLimiter);
   app.use("/api/admin", apiRateLimiter);
 
   app.use("/api", healthRoutes);
   app.use("/api/auth", authRoutes);
   app.use("/api/investigations", investigationsRoutes);
+  app.use("/api/scans", scansRoutes);
   app.use("/api/admin", adminRoutes);
 
   app.use(errorHandler);

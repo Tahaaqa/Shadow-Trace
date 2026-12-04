@@ -1,4 +1,4 @@
-process.env.NODE_ENV = "test";
+﻿process.env.NODE_ENV = "test";
 process.env.PORT = "3001";
 process.env.MONGODB_URI = process.env.MONGODB_URI || "mongodb://mongodb:27017/shadowtrace_test";
 process.env.JWT_ACCESS_SECRET = "test_access_secret_32_chars_minimum_aaaa";
@@ -11,3 +11,7 @@ process.env.AUTH_RATE_LIMIT_WINDOW_MS = "900000";
 process.env.BCRYPT_COST = "4";
 process.env.API_RATE_LIMIT_MAX = "1000";
 process.env.API_RATE_LIMIT_WINDOW_MS = "900000";
+process.env.SCAN_PROVIDER = "synthetic";
+process.env.SCAN_DAILY_LIMIT = "20";
+process.env.SCAN_TIMEOUT_MS = "30000";
+process.env.SYNTHETIC_SCAN_DELAY_MS = "0";

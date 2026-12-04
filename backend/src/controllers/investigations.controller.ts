@@ -89,6 +89,11 @@ export const deleteInvestigation = async (req: Request, res: Response): Promise<
     return;
   }
 
+  if (investigation.status === "running") {
+    res.status(409).json({ message: "Cannot delete investigation while a scan is running" });
+    return;
+  }
+
   await deleteInvestigationData(investigation._id.toString());
   await writeAuditLog("INVESTIGATION_DELETED", req, {
     userId: req.user!.id,

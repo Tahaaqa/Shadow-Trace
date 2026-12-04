@@ -6,6 +6,8 @@ import { computeScore } from "../services/scoring/score";
 import { generateRecommendations } from "../services/scoring/recommendations";
 import { normalizeValue } from "../services/graph.service";
 import { getBand } from "../services/scoring/scoring.config";
+import { writeAuditLog } from "../utils/audit";
+import { reportExportSchema } from "../validators/report.validators";
 
 const isHttpUrl = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
@@ -93,4 +95,31 @@ export const getInvestigationReport = async (req: Request, res: Response): Promi
     recommendations,
     truncated,
   });
+};
+
+/** Records that the owner exported (printed) the report. Writes no report data; returns 204. */
+export const exportInvestigationReport = async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) {
+    res.status(404).json({ message: "Not found" });
+    return;
+  }
+
+  const investigation = await Investigation.findOne({ _id: id, ownerId: req.user!.id }).select({ _id: 1 }).lean();
+  if (!investigation) {
+    res.status(404).json({ message: "Not found" });
+    return;
+  }
+
+  const parsed = reportExportSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ message: "Invalid request" });
+    return;
+  }
+
+  await writeAuditLog("REPORT_EXPORTED", req, {
+    userId: req.user!.id,
+    meta: { investigationId: investigation._id.toString(), format: parsed.data.format },
+  });
+  res.status(204).end();
 };

@@ -3,7 +3,6 @@ import { authGuard, guestGuard } from './core/auth/auth.guard';
 import { roleGuard } from './core/auth/role.guard';
 import { AuthPage } from './pages/auth/auth.page';
 import { InvestigationPage } from './pages/investigation/investigation.page';
-import { AdminPage } from './pages/admin/admin.page';
 import { NoAccessPage } from './pages/no-access/no-access.page';
 
 const INVESTIGATOR_ONLY = { roles: ['investigator'] };
@@ -39,7 +38,7 @@ export const routes: Routes = [
   { path: 'report', pathMatch: 'full', redirectTo: 'investigation' },
   {
     path: 'admin',
-    component: AdminPage,
+    loadComponent: () => import('./pages/admin/admin.page').then((m) => m.AdminPage),
     canActivate: [authGuard, roleGuard],
     data: { roles: ['admin'] },
   },

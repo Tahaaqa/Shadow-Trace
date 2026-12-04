@@ -168,9 +168,12 @@ export const toReportView = (r: InvestigationReport): ReportView => {
           <a [routerLink]="['/graph', id()]">Graph</a>
           <a [routerLink]="['/timeline', id()]">Timeline</a>
           <a routerLink="/investigation">Back to investigations</a>
-          <button type="button" (click)="print()" [disabled]="!view()">Print / save as PDF</button>
+          <button type="button" class="print-btn" (click)="print()" [disabled]="!view() || exporting()">
+            {{ exporting() ? 'Preparing print...' : 'Print / save as PDF' }}
+          </button>
         </nav>
       </div>
+      <p class="error no-print" role="alert" *ngIf="exportFailed()">Export could not be recorded</p>
       <p class="muted" role="status" aria-live="polite" *ngIf="loading()">Loading report...</p>
       <p class="error" role="alert" *ngIf="notFound()">Investigation not found. <a routerLink="/investigation">Back to investigations</a></p>
       <div *ngIf="error()">
@@ -366,7 +369,10 @@ export class ReportPage {
   readonly notFound = signal(false);
   readonly view = signal<ReportView | null>(null);
   readonly expanded = signal<ReadonlySet<string>>(new Set());
+  readonly exporting = signal(false);
+  readonly exportFailed = signal(false);
   private sub?: Subscription;
+  private exportSub?: Subscription;
 
   constructor() {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
@@ -383,7 +389,10 @@ export class ReportPage {
       this.notFound.set(false);
       this.load();
     });
-    this.destroyRef.onDestroy(() => this.sub?.unsubscribe());
+    this.destroyRef.onDestroy(() => {
+      this.sub?.unsubscribe();
+      this.exportSub?.unsubscribe();
+    });
   }
 
   trackKey = (_: number, x: { key: string }) => x.key;
@@ -399,8 +408,28 @@ export class ReportPage {
     this.expanded.set(next);
   }
 
+  /**
+   * Records the export once (button disabled while the request runs, 3 s timeout), then prints.
+   * If recording fails, printing still happens and a message is shown.
+   */
   print(): void {
-    this.document.defaultView?.print();
+    if (this.exporting() || !this.validId()) return;
+    this.exporting.set(true);
+    this.exportFailed.set(false);
+    let settled = false;
+    const finish = (recorded: boolean) => {
+      if (settled) return;
+      settled = true;
+      this.exporting.set(false);
+      this.exportFailed.set(!recorded);
+      this.document.defaultView?.print();
+    };
+    this.exportSub?.unsubscribe();
+    this.exportSub = this.reports.recordExport(this.id()).subscribe({
+      next: () => finish(true),
+      complete: () => finish(true),
+      error: () => finish(false),
+    });
   }
 
   /** A deep link (e.g. from the timeline) arrives before the rows exist; scroll once they are rendered. */

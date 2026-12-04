@@ -95,4 +95,83 @@ describe("admin", () => {
       expect(s).toEqual({ name: expect.any(String), configured: expect.any(Boolean) });
     }
   });
+
+  test("9. PATCH /admin/users/not-an-id/role returns 404 Not found (not 500)", async () => {
+    const adminToken = await loginAs("admin9@example.com", "admin");
+    const res = await request(app)
+      .patch("/api/admin/users/not-an-id/role")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ role: "viewer" });
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: "Not found" });
+  });
+
+  test("10. GET /admin/audit-logs returns explicit DTOs (no _id, no __v), newest first, default limit 50", async () => {
+    const adminToken = await loginAs("admin10@example.com", "admin");
+    const base = Date.now();
+    await AuditLog.insertMany(
+      Array.from({ length: 60 }, (_, i) => ({ action: "TOKEN_REFRESH", ip: "1.2.3.4", userAgent: "ua", createdAt: new Date(base - (i + 1) * 1000) }))
+    );
+    const res = await request(app).get("/api/admin/audit-logs").set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.limit).toBe(50);
+    expect(res.body.page).toBe(1);
+    expect(res.body.items).toHaveLength(50);
+    expect(res.body.total).toBeGreaterThanOrEqual(61);
+    for (const item of res.body.items) {
+      expect(Object.keys(item).sort()).toEqual(["action", "createdAt", "id", "ip", "meta", "userAgent", "userId"]);
+      expect(typeof item.id).toBe("string");
+      expect(item.userId === null || typeof item.userId === "string").toBe(true);
+      expect(item.meta === null || typeof item.meta === "object").toBe(true);
+    }
+    const times = res.body.items.map((i: any) => Date.parse(i.createdAt));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    // the admin's own login is the newest row and carries a user id
+    expect(res.body.items[0].action).toBe("LOGIN_SUCCESS");
+    expect(typeof res.body.items[0].userId).toBe("string");
+  });
+
+  test("11. audit-log query hardening", async () => {
+    const adminToken = await loginAs("admin11@example.com", "admin");
+    await AuditLog.create({ action: "LOGOUT", ip: "1.1.1.1", userAgent: "ua", createdAt: new Date() });
+    const get = (qs: string) => request(app).get(`/api/admin/audit-logs${qs}`).set("Authorization", `Bearer ${adminToken}`);
+
+    const injection = await get("?action[$ne]=x");
+    expect(injection.status).toBe(400);
+    expect(injection.body).toEqual({ message: "Invalid request" });
+    expect(injection.body.items).toBeUndefined();
+
+    expect((await get("?action=A&action=B")).status).toBe(400);
+    expect((await get("?action=unknown_name")).status).toBe(400);
+    expect((await get(`?action=${"A".repeat(65)}`)).status).toBe(400);
+
+    const filtered = await get("?action=LOGIN_SUCCESS");
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.items.length).toBeGreaterThan(0);
+    expect(filtered.body.items.every((i: any) => i.action === "LOGIN_SUCCESS")).toBe(true);
+
+    const capped = await get("?limit=1000");
+    expect(capped.status).toBe(200);
+    expect(capped.body.limit).toBe(100);
+
+    for (const bad of ["?page=-1", "?page=0", "?page=abc", "?limit=0", "?limit=-5", "?limit=1.5", "?page[$gt]=1"]) {
+      expect((await get(bad)).status).toBe(400);
+    }
+  });
+
+  test("12. users query hardening: limit capped, bad page and limit rejected, still no passwordHash", async () => {
+    const adminToken = await loginAs("admin12@example.com", "admin");
+    const get = (qs: string) => request(app).get(`/api/admin/users${qs}`).set("Authorization", `Bearer ${adminToken}`);
+    const capped = await get("?limit=1000");
+    expect(capped.status).toBe(200);
+    expect(capped.body.limit).toBe(100);
+    const page = await get("?page=1&limit=20");
+    expect(page.status).toBe(200);
+    expect(page.body.limit).toBe(20);
+    expect(page.body.items[0].passwordHash).toBeUndefined();
+    for (const bad of ["?page=-1", "?limit=0", "?limit[$gt]=1", "?page=x"]) {
+      expect((await get(bad)).status).toBe(400);
+    }
+  });
 });
+

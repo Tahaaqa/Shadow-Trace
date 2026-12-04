@@ -8,7 +8,7 @@ import {
   listInvestigations,
 } from "../controllers/investigations.controller";
 import { getEntity, getGraph } from "../controllers/graph.controller";
-import { getInvestigationReport } from "../controllers/report.controller";
+import { exportInvestigationReport, getInvestigationReport } from "../controllers/report.controller";
 import { createScan, getInvestigationTimeline } from "../controllers/scan.controller";
 
 const router = Router();
@@ -19,6 +19,7 @@ router.get("/", listInvestigations);
 router.post("/:id/scan", createScan);
 router.get("/:id/timeline", getInvestigationTimeline);
 router.get("/:id/report", getInvestigationReport);
+router.post("/:id/report/export", exportInvestigationReport);
 router.get("/:id/graph", getGraph);
 router.get("/:id/entities/:entityId", getEntity);
 router.get("/:id", getInvestigation);

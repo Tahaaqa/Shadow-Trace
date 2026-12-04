@@ -1,6 +1,9 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Observable, Subject, of, throwError } from 'rxjs';
+import { environment } from '../../../environments/environment';
 import { ReportPage } from './report.page';
 import { ReportService } from '../../core/report/report.service';
 import { InvestigationReport } from '../../core/report/report.models';
@@ -42,12 +45,14 @@ const baseReport = (overrides: Partial<InvestigationReport> = {}): Investigation
 });
 
 describe('ReportPage', () => {
-  const setup = (report: InvestigationReport) => {
+  let recordExport: jasmine.Spy;
+  const setup = (report: InvestigationReport, exportResult: () => Observable<void> = () => of(undefined)) => {
+    recordExport = jasmine.createSpy('recordExport').and.callFake(exportResult);
     TestBed.configureTestingModule({
       imports: [ReportPage],
       providers: [
         provideRouter([]),
-        { provide: ReportService, useValue: { getReport: () => of(report) } },
+        { provide: ReportService, useValue: { getReport: () => of(report), recordExport } },
         { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id: INV })), snapshot: { fragment: null } } },
       ],
     });
@@ -124,11 +129,69 @@ describe('ReportPage', () => {
     expect(textContent).toContain('n/a');
   });
 
-  it('the print button calls window.print()', () => {
-    const f = setup(baseReport());
-    const spy = spyOn(window, 'print');
-    const btn = Array.from(el(f).querySelectorAll('button')).find((b) => b.textContent!.includes('Print')) as HTMLButtonElement;
-    btn.click();
-    expect(spy).toHaveBeenCalledTimes(1);
+  const printBtn = (f: ComponentFixture<ReportPage>) => el(f).querySelector('button.print-btn') as HTMLButtonElement;
+
+  it('print records the export once, waits for it, then prints; a double click never double-records', () => {
+    const pending = new Subject<void>();
+    const f = setup(baseReport(), () => pending.asObservable());
+    const printSpy = spyOn(window, 'print');
+    printBtn(f).click();
+    f.detectChanges();
+    expect(printBtn(f).disabled).toBeTrue();
+    printBtn(f).click();
+    f.componentInstance.print();
+    expect(recordExport).toHaveBeenCalledOnceWith('cccccccccccccccccccccccc');
+    expect(printSpy).not.toHaveBeenCalled();
+
+    pending.next();
+    pending.complete();
+    f.detectChanges();
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(printBtn(f).disabled).toBeFalse();
+    expect(el(f).textContent).not.toContain('Export could not be recorded');
   });
+
+  it('when recording fails it still prints and shows "Export could not be recorded"', () => {
+    const f = setup(baseReport(), () => throwError(() => new HttpErrorResponse({ status: 500 })));
+    const printSpy = spyOn(window, 'print');
+    printBtn(f).click();
+    f.detectChanges();
+    expect(recordExport).toHaveBeenCalledTimes(1);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    const alert = el(f).querySelector('p[role="alert"].no-print') as HTMLElement;
+    expect(alert.textContent!.trim()).toBe('Export could not be recorded');
+  });
+});
+
+describe('ReportService.recordExport + ReportPage print (real service, mocked HTTP)', () => {
+  it('posts {format:"print"} once and still prints after the 3 second timeout', fakeAsync(() => {
+    TestBed.configureTestingModule({
+      imports: [ReportPage],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id: INV })), snapshot: { fragment: null } } },
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const f = TestBed.createComponent(ReportPage);
+    f.detectChanges();
+    http.expectOne(`${environment.apiUrl}/investigations/${INV}/report`).flush(baseReport());
+    f.detectChanges();
+    const printSpy = spyOn(window, 'print');
+
+    (f.nativeElement.querySelector('button.print-btn') as HTMLButtonElement).click();
+    const req = http.expectOne(`${environment.apiUrl}/investigations/${INV}/report/export`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ format: 'print' });
+    tick(2999);
+    expect(printSpy).not.toHaveBeenCalled();
+    tick(1);
+    f.detectChanges();
+    expect(req.cancelled).toBeTrue();
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(f.nativeElement.textContent).toContain('Export could not be recorded');
+    http.verify();
+  }));
 });

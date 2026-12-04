@@ -1,13 +1,18 @@
 import { Request, Response } from "express";
+import mongoose from "mongoose";
 import { AuditLog, User } from "../models";
 import { writeAuditLog } from "../utils/audit";
-import { parseActionFilter, roleSchema } from "../validators/admin.validators";
-import { parsePagination } from "../validators/investigation.validators";
+import { AUDIT_DEFAULT_LIMIT, USERS_DEFAULT_LIMIT, parseAdminListQuery, roleSchema } from "../validators/admin.validators";
 
 const isConfigured = (value: string | undefined): boolean => !!value && value !== "replace-me";
 
 export const listUsers = async (req: Request, res: Response): Promise<void> => {
-  const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>, 100);
+  const query = parseAdminListQuery(req.query, { defaultLimit: USERS_DEFAULT_LIMIT, allowAction: false });
+  if (!query) {
+    res.status(400).json({ message: "Invalid request" });
+    return;
+  }
+  const { page, limit, skip } = query;
   const [users, total] = await Promise.all([
     User.find({}, { passwordHash: 0 }).sort({ createdAt: -1 }).skip(skip).limit(limit),
     User.countDocuments(),
@@ -28,6 +33,10 @@ export const listUsers = async (req: Request, res: Response): Promise<void> => {
 
 export const changeUserRole = async (req: Request, res: Response): Promise<void> => {
   const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) {
+    res.status(404).json({ message: "Not found" });
+    return;
+  }
   const parsed = roleSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ message: "Invalid request" });
@@ -71,15 +80,43 @@ export const changeUserRole = async (req: Request, res: Response): Promise<void>
   res.status(200).json({ id: target._id.toString(), email: target.email, role: target.role });
 };
 
+export interface AuditLogDto {
+  id: string;
+  action: string;
+  userId: string | null;
+  ip: string;
+  userAgent: string;
+  meta: Record<string, unknown> | null;
+  createdAt: Date | null;
+}
+
+/** Explicit DTO: never the raw document, _id or __v. */
+export const toAuditLogDto = (doc: any): AuditLogDto => {
+  const meta = doc?.meta;
+  return {
+    id: String(doc?._id ?? ""),
+    action: String(doc?.action ?? ""),
+    userId: doc?.userId ? String(doc.userId) : null,
+    ip: String(doc?.ip ?? ""),
+    userAgent: String(doc?.userAgent ?? ""),
+    meta: meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>) : null,
+    createdAt: doc?.createdAt instanceof Date ? doc.createdAt : null,
+  };
+};
+
 export const listAuditLogs = async (req: Request, res: Response): Promise<void> => {
-  const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>, 100);
-  const action = parseActionFilter(req.query as Record<string, unknown>);
+  const query = parseAdminListQuery(req.query, { defaultLimit: AUDIT_DEFAULT_LIMIT, allowAction: true });
+  if (!query) {
+    res.status(400).json({ message: "Invalid request" });
+    return;
+  }
+  const { page, limit, skip, action } = query;
   const filter = action ? { action } : {};
   const [items, total] = await Promise.all([
-    AuditLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    AuditLog.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
     AuditLog.countDocuments(filter),
   ]);
-  res.status(200).json({ items, page, limit, total });
+  res.status(200).json({ items: items.map(toAuditLogDto), page, limit, total });
 };
 
 export const getSources = async (_req: Request, res: Response): Promise<void> => {

@@ -1,5 +1,5 @@
 import { Component } from '@angular/core';
-import { CommonModule } from '@angular/common';
+
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -9,35 +9,43 @@ import { homeForRole } from '../../core/auth/role.guard';
 @Component({
   selector: 'app-auth-page',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [ReactiveFormsModule],
   template: `
     <section class="card auth">
       <h1>{{ mode === 'login' ? 'Login' : 'Register' }}</h1>
       <p class="muted">Use your account to access ShadowTrace.</p>
-
+    
       <div class="actions mode">
         <button type="button" (click)="setMode('login')" [disabled]="loading">Login</button>
         <button type="button" (click)="setMode('register')" [disabled]="loading">Register</button>
       </div>
-
+    
       <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
         <label>Email
           <input type="email" formControlName="email" autocomplete="email" />
         </label>
-        <div class="error" *ngIf="form.controls.email.touched && form.controls.email.invalid">A valid email is required.</div>
-
+        @if (form.controls.email.touched && form.controls.email.invalid) {
+          <div class="error">A valid email is required.</div>
+        }
+    
         <label>Password
           <input type="password" formControlName="password" [autocomplete]="mode === 'login' ? 'current-password' : 'new-password'" />
         </label>
-        <div class="error" *ngIf="form.controls.password.touched && form.controls.password.hasError('required')">Password is required.</div>
-        <div class="error" *ngIf="mode === 'register' && form.controls.password.touched && form.controls.password.hasError('minlength')">Password must be at least 12 characters.</div>
-
-        <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
-
+        @if (form.controls.password.touched && form.controls.password.hasError('required')) {
+          <div class="error">Password is required.</div>
+        }
+        @if (mode === 'register' && form.controls.password.touched && form.controls.password.hasError('minlength')) {
+          <div class="error">Password must be at least 12 characters.</div>
+        }
+    
+        @if (errorMessage) {
+          <div class="error">{{ errorMessage }}</div>
+        }
+    
         <button type="submit" [disabled]="loading || form.invalid">{{ loading ? 'Please wait...' : (mode === 'login' ? 'Login' : 'Register') }}</button>
       </form>
     </section>
-  `,
+    `,
   styles: [
     `
       .auth { max-width: 520px; margin: 2rem auto; }

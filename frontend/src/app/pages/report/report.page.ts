@@ -164,36 +164,49 @@ export const toReportView = (r: InvestigationReport): ReportView => {
     <section class="card">
       <div class="topbar">
         <h1>Exposure report</h1>
-        <nav class="actions no-print" aria-label="Investigation pages" *ngIf="validId()">
-          <a [routerLink]="['/graph', id()]">Graph</a>
-          <a [routerLink]="['/timeline', id()]">Timeline</a>
-          <a routerLink="/investigation">Back to investigations</a>
-          <button type="button" class="print-btn" (click)="print()" [disabled]="!view() || exporting()">
-            {{ exporting() ? 'Preparing print...' : 'Print / save as PDF' }}
-          </button>
-        </nav>
+        @if (validId()) {
+          <nav class="actions no-print" aria-label="Investigation pages">
+            <a [routerLink]="['/graph', id()]">Graph</a>
+            <a [routerLink]="['/timeline', id()]">Timeline</a>
+            <a routerLink="/investigation">Back to investigations</a>
+            <button type="button" class="print-btn" (click)="print()" [disabled]="!view() || exporting()">
+              {{ exporting() ? 'Preparing print...' : 'Print / save as PDF' }}
+            </button>
+          </nav>
+        }
       </div>
-      <p class="error no-print" role="alert" *ngIf="exportFailed()">Export could not be recorded</p>
-      <p class="muted" role="status" aria-live="polite" *ngIf="loading()">Loading report...</p>
-      <p class="error" role="alert" *ngIf="notFound()">Investigation not found. <a routerLink="/investigation">Back to investigations</a></p>
-      <div *ngIf="error()">
-        <p class="error" role="alert">{{ error() }}</p>
-        <button type="button" (click)="load()">Retry</button>
-      </div>
+      @if (exportFailed()) {
+        <p class="error no-print" role="alert">Export could not be recorded</p>
+      }
+      @if (loading()) {
+        <p class="muted" role="status" aria-live="polite">Loading report...</p>
+      }
+      @if (notFound()) {
+        <p class="error" role="alert">Investigation not found. <a routerLink="/investigation">Back to investigations</a></p>
+      }
+      @if (error()) {
+        <div>
+          <p class="error" role="alert">{{ error() }}</p>
+          <button type="button" (click)="load()">Retry</button>
+        </div>
+      }
     </section>
-
-    <ng-container *ngIf="view() as v">
+    
+    @if (view(); as v) {
       <section class="disclaimer" role="note" aria-label="Disclaimer">
-        <span class="synthetic" *ngIf="v.synthetic">Synthetic data</span>
+        @if (v.synthetic) {
+          <span class="synthetic">Synthetic data</span>
+        }
         <p>{{ v.disclaimer }}</p>
       </section>
-
       <section class="card" aria-labelledby="score-title">
         <h2 id="score-title">Exposure score</h2>
         <div class="score">
           <svg viewBox="0 0 200 112" class="gauge" role="img" [attr.aria-label]="'Exposure score ' + v.score.value + ' out of 100, band ' + v.score.band.text">
             <path [attr.d]="track" fill="none" stroke="#e5e7eb" stroke-width="16" stroke-linecap="round" />
-            <path *ngIf="v.score.arc.value > 0" [attr.d]="v.score.arc.path" fill="none" class="arc" [ngClass]="'arc-' + v.score.bandClass" stroke-width="16" stroke-linecap="round" />
+            @if (v.score.arc.value > 0) {
+              <path [attr.d]="v.score.arc.path" fill="none" class="arc" [ngClass]="'arc-' + v.score.bandClass" stroke-width="16" stroke-linecap="round" />
+            }
             <text x="100" y="92" text-anchor="middle" class="gauge-num">{{ v.score.value }}</text>
             <text x="20" y="110" text-anchor="middle" class="gauge-tick">0</text>
             <text x="180" y="110" text-anchor="middle" class="gauge-tick">100</text>
@@ -205,12 +218,15 @@ export const toReportView = (r: InvestigationReport): ReportView => {
             <dt>Generated</dt><dd>{{ v.generatedAt ? (v.generatedAt | date: 'medium') : 'n/a' }} · model {{ v.modelVersion }}</dd>
           </dl>
         </div>
-        <p class="warning limited-evidence" role="note" *ngIf="v.score.limitedEvidence">
-          <span aria-hidden="true">⚠</span> Based on fewer than two independent sources
-        </p>
-        <p class="notice" *ngIf="v.truncated">The data was truncated by the API; the report covers only part of it.</p>
+        @if (v.score.limitedEvidence) {
+          <p class="warning limited-evidence" role="note">
+            <span aria-hidden="true">⚠</span> Based on fewer than two independent sources
+          </p>
+        }
+        @if (v.truncated) {
+          <p class="notice">The data was truncated by the API; the report covers only part of it.</p>
+        }
       </section>
-
       <section class="card" aria-labelledby="components-title">
         <h2 id="components-title">Score components</h2>
         <div class="table-wrap">
@@ -219,7 +235,7 @@ export const toReportView = (r: InvestigationReport): ReportView => {
               <tr><th>Component</th><th>Weight</th><th>Value (0–100)</th><th>Weighted points</th><th class="bar-col">Level</th></tr>
             </thead>
             <tbody>
-              <ng-container *ngFor="let c of v.components">
+              @for (c of v.components; track c) {
                 <tr>
                   <td>
                     <button type="button" class="expand" (click)="toggle(c.domId)" [attr.aria-expanded]="isExpanded(c.domId)" [attr.aria-controls]="c.domId">
@@ -235,89 +251,123 @@ export const toReportView = (r: InvestigationReport): ReportView => {
                 </tr>
                 <tr [id]="c.domId" [hidden]="!isExpanded(c.domId)" class="contrib-row">
                   <td colspan="5">
-                    <p class="muted" *ngIf="c.contributions.length === 0">No contributions.</p>
-                    <ul *ngIf="c.contributions.length > 0">
-                      <li *ngFor="let ct of c.contributions">{{ ct.label }}: {{ ct.points }} points</li>
-                    </ul>
+                    @if (c.contributions.length === 0) {
+                      <p class="muted">No contributions.</p>
+                    }
+                    @if (c.contributions.length > 0) {
+                      <ul>
+                        @for (ct of c.contributions; track ct) {
+                          <li>{{ ct.label }}: {{ ct.points }} points</li>
+                        }
+                      </ul>
+                    }
                   </td>
                 </tr>
-              </ng-container>
+              }
             </tbody>
           </table>
         </div>
       </section>
-
       <section class="card" aria-labelledby="change-title">
         <h2 id="change-title">Change</h2>
         <p>
           Previous score:
           <strong>{{ v.previous ? v.previous.value : 'n/a' }}</strong>
-          <span *ngIf="v.previous"> ({{ v.previous.band }}<ng-container *ngIf="v.previous.at">, {{ v.previous.at | date: 'medium' }}</ng-container>)</span>
+          @if (v.previous) {
+            <span> ({{ v.previous.band }}@if (v.previous.at) {
+              , {{ v.previous.at | date: 'medium' }}
+            })</span>
+          }
         </p>
         <p class="delta">
           Change: <span aria-hidden="true">{{ v.delta.arrow }}</span> <strong>{{ v.delta.text }}</strong> <span class="muted">({{ v.delta.label }})</span>
         </p>
         <h3>Score history (last 10)</h3>
-        <p class="muted" *ngIf="v.history.length === 0">No history yet.</p>
-        <ol class="history" *ngIf="v.history.length > 0">
-          <li *ngFor="let h of v.history">
-            {{ h.at ? (h.at | date: 'medium') : 'n/a' }}: {{ h.from }} → {{ h.to }}
-          </li>
-        </ol>
+        @if (v.history.length === 0) {
+          <p class="muted">No history yet.</p>
+        }
+        @if (v.history.length > 0) {
+          <ol class="history">
+            @for (h of v.history; track h) {
+              <li>
+                {{ h.at ? (h.at | date: 'medium') : 'n/a' }}: {{ h.from }} → {{ h.to }}
+              </li>
+            }
+          </ol>
+        }
       </section>
-
       <section class="card" aria-labelledby="recs-title">
         <h2 id="recs-title">Recommendations</h2>
-        <p class="muted" *ngIf="v.recommendations.length === 0">No recommendations.</p>
+        @if (v.recommendations.length === 0) {
+          <p class="muted">No recommendations.</p>
+        }
         <ul class="recs">
-          <li *ngFor="let r of v.recommendations; trackBy: trackKey" class="rec">
-            <div class="rec-head">
-              <span class="priority" [ngClass]="'priority-' + r.priority.text.split(' ')[0].toLowerCase()"><span aria-hidden="true">{{ r.priority.icon }}</span> {{ r.priority.text }}</span>
-              <h3 class="rec-title">{{ r.title }}</h3>
-            </div>
-            <p>{{ r.description }}</p>
-            <p class="muted">Affects {{ r.affected }} item(s)</p>
-            <ul class="related" *ngIf="r.related.length > 0" aria-label="Related findings">
-              <li *ngFor="let rf of r.related">
-                <a *ngIf="rf.anchor; else plain" [routerLink]="['/report', id()]" [fragment]="rf.anchor">{{ rf.title }}</a>
-                <ng-template #plain><span class="muted">{{ rf.title }}</span></ng-template>
-              </li>
-            </ul>
-          </li>
+          @for (r of v.recommendations; track trackKey($index, r)) {
+            <li class="rec">
+              <div class="rec-head">
+                <span class="priority" [ngClass]="'priority-' + r.priority.text.split(' ')[0].toLowerCase()"><span aria-hidden="true">{{ r.priority.icon }}</span> {{ r.priority.text }}</span>
+                <h3 class="rec-title">{{ r.title }}</h3>
+              </div>
+              <p>{{ r.description }}</p>
+              <p class="muted">Affects {{ r.affected }} item(s)</p>
+              @if (r.related.length > 0) {
+                <ul class="related" aria-label="Related findings">
+                  @for (rf of r.related; track rf) {
+                    <li>
+                      @if (rf.anchor) {
+                        <a [routerLink]="['/report', id()]" [fragment]="rf.anchor">{{ rf.title }}</a>
+                      } @else {
+                        <span class="muted">{{ rf.title }}</span>
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+            </li>
+          }
         </ul>
       </section>
-
       <section class="card" aria-labelledby="findings-title">
         <div class="topbar">
           <h2 id="findings-title">Findings</h2>
           <a class="no-print" [routerLink]="['/graph', id()]">View these findings in the graph</a>
         </div>
-        <p class="muted" *ngIf="v.findings.length === 0">No findings.</p>
-        <div class="table-wrap" *ngIf="v.findings.length > 0">
-          <table>
-            <thead>
-              <tr><th>Category</th><th>Severity</th><th>Title</th><th>Source</th><th>Confidence</th><th>Date</th><th>Link</th></tr>
-            </thead>
-            <tbody>
-              <tr *ngFor="let f of v.findings; trackBy: trackKey" [attr.id]="f.anchorId" class="finding-row">
-                <td>{{ f.category }}</td>
-                <td>{{ f.severity }}</td>
-                <td>{{ f.title }}</td>
-                <td>{{ f.source }}</td>
-                <td>{{ f.confidence }}</td>
-                <td>{{ f.date ? (f.date | date: 'mediumDate') : 'n/a' }}</td>
-                <td>
-                  <a *ngIf="f.url" class="source-link" [href]="f.url" target="_blank" rel="noopener noreferrer">Source</a>
-                  <span *ngIf="!f.url" class="muted">no link</span>
-                  <a class="no-print graph-link" [routerLink]="['/graph', id()]">Graph</a>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        @if (v.findings.length === 0) {
+          <p class="muted">No findings.</p>
+        }
+        @if (v.findings.length > 0) {
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Category</th><th>Severity</th><th>Title</th><th>Source</th><th>Confidence</th><th>Date</th><th>Link</th></tr>
+              </thead>
+              <tbody>
+                @for (f of v.findings; track trackKey($index, f)) {
+                  <tr [attr.id]="f.anchorId" class="finding-row">
+                    <td>{{ f.category }}</td>
+                    <td>{{ f.severity }}</td>
+                    <td>{{ f.title }}</td>
+                    <td>{{ f.source }}</td>
+                    <td>{{ f.confidence }}</td>
+                    <td>{{ f.date ? (f.date | date: 'mediumDate') : 'n/a' }}</td>
+                    <td>
+                      @if (f.url) {
+                        <a class="source-link" [href]="f.url" target="_blank" rel="noopener noreferrer">Source</a>
+                      }
+                      @if (!f.url) {
+                        <span class="muted">no link</span>
+                      }
+                      <a class="no-print graph-link" [routerLink]="['/graph', id()]">Graph</a>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
       </section>
-    </ng-container>
-  `,
+    }
+    `,
   styles: [
     `
       .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; }

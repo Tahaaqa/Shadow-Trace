@@ -51,122 +51,171 @@ const totalPages = (total: unknown, limit: unknown): number => {
     <section class="card">
       <h1>Administration</h1>
       <div role="tablist" aria-label="Administration sections" class="tabs" (keydown)="onTabKey($event)">
-        <button
-          *ngFor="let t of tabs"
-          #tabButton
-          type="button"
-          role="tab"
-          [id]="'tab-' + t.id"
-          [attr.aria-selected]="activeTab() === t.id"
-          [attr.aria-controls]="'panel-' + t.id"
-          [attr.tabindex]="activeTab() === t.id ? 0 : -1"
-          [class.active]="activeTab() === t.id"
-          (click)="selectTab(t.id)"
-        >{{ t.label }}</button>
+        @for (t of tabs; track t) {
+          <button
+            #tabButton
+            type="button"
+            role="tab"
+            [id]="'tab-' + t.id"
+            [attr.aria-selected]="activeTab() === t.id"
+            [attr.aria-controls]="'panel-' + t.id"
+            [attr.tabindex]="activeTab() === t.id ? 0 : -1"
+            [class.active]="activeTab() === t.id"
+            (click)="selectTab(t.id)"
+          >{{ t.label }}</button>
+        }
       </div>
     </section>
-
+    
     <!-- Users -->
     <section class="card" role="tabpanel" id="panel-users" aria-labelledby="tab-users" [hidden]="activeTab() !== 'users'">
       <h2>Users</h2>
-      <p class="muted" role="status" aria-live="polite" *ngIf="usersLoading()">Loading users...</p>
-      <div *ngIf="usersError()"><p class="error" role="alert">{{ usersError() }}</p><button type="button" (click)="loadUsers()">Retry</button></div>
-      <p class="error" role="alert" *ngIf="roleError()" data-testid="role-error">{{ roleError() }}</p>
-      <p class="muted" role="status" aria-live="polite" *ngIf="roleMessage()">{{ roleMessage() }}</p>
-
-      <div class="table-wrap" *ngIf="users().length > 0">
-        <table>
-          <thead><tr><th>Email</th><th>Role</th><th>Created</th><th>Last login</th></tr></thead>
-          <tbody>
-            <tr *ngFor="let u of users(); trackBy: trackId" [attr.data-user-id]="u.id">
-              <td>{{ u.email }} <span class="muted" *ngIf="u.isSelf">(you)</span></td>
-              <td>
-                <label class="sr-only" [attr.for]="'role-' + u.id">Role for {{ u.email }}</label>
-                <select
-                  [id]="'role-' + u.id"
-                  class="role-select"
-                  [disabled]="u.isSelf || saving()"
-                  (change)="onRoleSelect(u, $event)"
-                >
-                  <option *ngFor="let r of roles" [value]="r" [selected]="r === shownRole(u)">{{ r }}</option>
-                  <option *ngIf="!isKnownRole(u.role)" [value]="u.role" selected disabled>{{ u.role }}</option>
-                </select>
-                <span class="muted small" *ngIf="u.isSelf">You cannot change your own role.</span>
-                <div class="confirm" *ngIf="pending()?.userId === u.id">
-                  <span>Change role to <strong>{{ pending()!.role }}</strong>?</span>
-                  <button type="button" class="confirm-btn" (click)="confirmRole()" [disabled]="saving()">Confirm</button>
-                  <button type="button" class="cancel-btn" (click)="cancelRole()" [disabled]="saving()">Cancel</button>
-                </div>
-              </td>
-              <td>{{ u.createdAt ? (u.createdAt | date: 'medium') : 'n/a' }}</td>
-              <td>{{ u.lastLoginAt ? (u.lastLoginAt | date: 'medium') : 'n/a' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      @if (usersLoading()) {
+        <p class="muted" role="status" aria-live="polite">Loading users...</p>
+      }
+      @if (usersError()) {
+        <div><p class="error" role="alert">{{ usersError() }}</p><button type="button" (click)="loadUsers()">Retry</button></div>
+      }
+      @if (roleError()) {
+        <p class="error" role="alert" data-testid="role-error">{{ roleError() }}</p>
+      }
+      @if (roleMessage()) {
+        <p class="muted" role="status" aria-live="polite">{{ roleMessage() }}</p>
+      }
+    
+      @if (users().length > 0) {
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Email</th><th>Role</th><th>Created</th><th>Last login</th></tr></thead>
+            <tbody>
+              @for (u of users(); track trackId($index, u)) {
+                <tr [attr.data-user-id]="u.id">
+                  <td>{{ u.email }} @if (u.isSelf) {
+                    <span class="muted">(you)</span>
+                  }</td>
+                  <td>
+                    <label class="sr-only" [attr.for]="'role-' + u.id">Role for {{ u.email }}</label>
+                    <select
+                      [id]="'role-' + u.id"
+                      class="role-select"
+                      [disabled]="u.isSelf || saving()"
+                      (change)="onRoleSelect(u, $event)"
+                      >
+                      @for (r of roles; track r) {
+                        <option [value]="r" [selected]="r === shownRole(u)">{{ r }}</option>
+                      }
+                      @if (!isKnownRole(u.role)) {
+                        <option [value]="u.role" selected disabled>{{ u.role }}</option>
+                      }
+                    </select>
+                    @if (u.isSelf) {
+                      <span class="muted small">You cannot change your own role.</span>
+                    }
+                    @if (pending()?.userId === u.id) {
+                      <div class="confirm">
+                        <span>Change role to <strong>{{ pending()!.role }}</strong>?</span>
+                        <button type="button" class="confirm-btn" (click)="confirmRole()" [disabled]="saving()">Confirm</button>
+                        <button type="button" class="cancel-btn" (click)="cancelRole()" [disabled]="saving()">Cancel</button>
+                      </div>
+                    }
+                  </td>
+                  <td>{{ u.createdAt ? (u.createdAt | date: 'medium') : 'n/a' }}</td>
+                  <td>{{ u.lastLoginAt ? (u.lastLoginAt | date: 'medium') : 'n/a' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
       <div class="actions pager">
         <button type="button" (click)="usersPrev()" [disabled]="usersPage() <= 1 || usersLoading()">Previous</button>
         <span class="muted">Page {{ usersPage() }} / {{ usersPages() }}</span>
         <button type="button" (click)="usersNext()" [disabled]="usersPage() >= usersPages() || usersLoading()">Next</button>
       </div>
     </section>
-
+    
     <!-- Audit logs -->
     <section class="card" role="tabpanel" id="panel-audit" aria-labelledby="tab-audit" [hidden]="activeTab() !== 'audit'">
       <h2>Audit logs</h2>
       <label class="filter">Action
         <select (change)="onActionFilter($event)" class="action-filter">
           <option value="" [selected]="!actionFilter()">All actions</option>
-          <option *ngFor="let a of actions" [value]="a" [selected]="a === actionFilter()">{{ a }}</option>
+          @for (a of actions; track a) {
+            <option [value]="a" [selected]="a === actionFilter()">{{ a }}</option>
+          }
         </select>
       </label>
-      <p class="muted" role="status" aria-live="polite" *ngIf="auditLoading()">Loading audit logs...</p>
-      <div *ngIf="auditError()"><p class="error" role="alert">{{ auditError() }}</p><button type="button" (click)="loadAudit()">Retry</button></div>
-      <p class="muted" *ngIf="!auditLoading() && !auditError() && auditLoaded() && auditRows().length === 0">No audit entries.</p>
-      <div class="table-wrap" *ngIf="auditRows().length > 0">
-        <table>
-          <thead><tr><th>Time</th><th>Action</th><th>User</th><th>IP</th><th>User agent</th><th>Details</th></tr></thead>
-          <tbody>
-            <tr *ngFor="let a of auditRows(); trackBy: trackKey" class="audit-row">
-              <td>{{ a.createdAt ? (a.createdAt | date: 'medium') : 'n/a' }}</td>
-              <td>{{ a.action }}</td>
-              <td><code>{{ a.user }}</code></td>
-              <td>{{ a.ip }}</td>
-              <td [attr.title]="a.userAgentFull">{{ a.userAgent }}</td>
-              <td>
-                <ul class="meta" *ngIf="a.meta.length > 0">
-                  <li *ngFor="let m of a.meta">{{ m.key }}: {{ m.value }}</li>
-                </ul>
-                <span class="muted" *ngIf="a.meta.length === 0">none</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      @if (auditLoading()) {
+        <p class="muted" role="status" aria-live="polite">Loading audit logs...</p>
+      }
+      @if (auditError()) {
+        <div><p class="error" role="alert">{{ auditError() }}</p><button type="button" (click)="loadAudit()">Retry</button></div>
+      }
+      @if (!auditLoading() && !auditError() && auditLoaded() && auditRows().length === 0) {
+        <p class="muted">No audit entries.</p>
+      }
+      @if (auditRows().length > 0) {
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Action</th><th>User</th><th>IP</th><th>User agent</th><th>Details</th></tr></thead>
+            <tbody>
+              @for (a of auditRows(); track trackKey($index, a)) {
+                <tr class="audit-row">
+                  <td>{{ a.createdAt ? (a.createdAt | date: 'medium') : 'n/a' }}</td>
+                  <td>{{ a.action }}</td>
+                  <td><code>{{ a.user }}</code></td>
+                  <td>{{ a.ip }}</td>
+                  <td [attr.title]="a.userAgentFull">{{ a.userAgent }}</td>
+                  <td>
+                    @if (a.meta.length > 0) {
+                      <ul class="meta">
+                        @for (m of a.meta; track m) {
+                          <li>{{ m.key }}: {{ m.value }}</li>
+                        }
+                      </ul>
+                    }
+                    @if (a.meta.length === 0) {
+                      <span class="muted">none</span>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
       <div class="actions pager">
         <button type="button" (click)="auditPrev()" [disabled]="auditPage() <= 1 || auditLoading()">Previous</button>
         <span class="muted">Page {{ auditPage() }} / {{ auditPages() }}</span>
         <button type="button" (click)="auditNext()" [disabled]="auditPage() >= auditPages() || auditLoading()">Next</button>
       </div>
     </section>
-
+    
     <!-- Sources -->
     <section class="card" role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" [hidden]="activeTab() !== 'sources'">
       <h2>Sources</h2>
       <p class="note">Secret values (API keys, URLs with credentials) are never shown here; only whether a provider is configured.</p>
-      <p class="muted" role="status" aria-live="polite" *ngIf="sourcesLoading()">Loading sources...</p>
-      <div *ngIf="sourcesError()"><p class="error" role="alert">{{ sourcesError() }}</p><button type="button" (click)="loadSources()">Retry</button></div>
-      <ul class="sources" *ngIf="sources().length > 0">
-        <li *ngFor="let s of sources()" class="source">
-          <span class="source-name">{{ s.label }}</span>
-          <span class="source-status" [class.yes]="s.configured" [class.no]="!s.configured">
-            <span aria-hidden="true">{{ s.configured ? '✓' : '✕' }}</span>
-            Configured: {{ s.configured ? 'yes' : 'no' }}
-          </span>
-        </li>
-      </ul>
+      @if (sourcesLoading()) {
+        <p class="muted" role="status" aria-live="polite">Loading sources...</p>
+      }
+      @if (sourcesError()) {
+        <div><p class="error" role="alert">{{ sourcesError() }}</p><button type="button" (click)="loadSources()">Retry</button></div>
+      }
+      @if (sources().length > 0) {
+        <ul class="sources">
+          @for (s of sources(); track s) {
+            <li class="source">
+              <span class="source-name">{{ s.label }}</span>
+              <span class="source-status" [class.yes]="s.configured" [class.no]="!s.configured">
+                <span aria-hidden="true">{{ s.configured ? '✓' : '✕' }}</span>
+                Configured: {{ s.configured ? 'yes' : 'no' }}
+              </span>
+            </li>
+          }
+        </ul>
+      }
     </section>
-  `,
+    `,
   styles: [
     `
       h1, h2 { margin:0.25rem 0 0.75rem; }

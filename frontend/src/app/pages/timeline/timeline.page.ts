@@ -26,28 +26,40 @@ interface EventRow {
     <section class="card">
       <div class="topbar">
         <h1>Timeline</h1>
-        <nav class="actions" aria-label="Investigation pages" *ngIf="validId()">
-          <a [routerLink]="['/graph', id()]">Graph</a>
-          <a [routerLink]="['/report', id()]">Report</a>
-          <a routerLink="/investigation">Back to investigations</a>
-        </nav>
+        @if (validId()) {
+          <nav class="actions" aria-label="Investigation pages">
+            <a [routerLink]="['/graph', id()]">Graph</a>
+            <a [routerLink]="['/report', id()]">Report</a>
+            <a routerLink="/investigation">Back to investigations</a>
+          </nav>
+        }
       </div>
-
-      <p class="error" role="alert" *ngIf="notFound()">Investigation not found. <a routerLink="/investigation">Back to investigations</a></p>
+    
+      @if (notFound()) {
+        <p class="error" role="alert">Investigation not found. <a routerLink="/investigation">Back to investigations</a></p>
+      }
     </section>
-
-    <ng-container *ngIf="!notFound()">
+    
+    @if (!notFound()) {
       <section class="card summary" aria-labelledby="summary-title">
         <h2 id="summary-title">What changed since the last scan</h2>
-        <p class="muted" role="status" aria-live="polite" *ngIf="summaryLoading()">Loading summary...</p>
-        <div *ngIf="summaryError()">
-          <p class="error" role="alert">{{ summaryError() }}</p>
-          <button type="button" (click)="loadSummary()">Retry</button>
-        </div>
-        <ng-container *ngIf="!summaryLoading() && !summaryError()">
-          <p class="muted" *ngIf="!summary()">No completed scan yet.</p>
-          <ng-container *ngIf="summary() as s">
-            <p class="muted" *ngIf="s.endedAt">Scan finished {{ s.endedAt | date: 'medium' }}</p>
+        @if (summaryLoading()) {
+          <p class="muted" role="status" aria-live="polite">Loading summary...</p>
+        }
+        @if (summaryError()) {
+          <div>
+            <p class="error" role="alert">{{ summaryError() }}</p>
+            <button type="button" (click)="loadSummary()">Retry</button>
+          </div>
+        }
+        @if (!summaryLoading() && !summaryError()) {
+          @if (!summary()) {
+            <p class="muted">No completed scan yet.</p>
+          }
+          @if (summary(); as s) {
+            @if (s.endedAt) {
+              <p class="muted">Scan finished {{ s.endedAt | date: 'medium' }}</p>
+            }
             <ul class="counts">
               <li><span aria-hidden="true">＋</span> New entities: <strong>{{ s.counts.newEntities }}</strong></li>
               <li><span aria-hidden="true">↔</span> New relationships: <strong>{{ s.counts.newRelationships }}</strong></li>
@@ -55,15 +67,19 @@ interface EventRow {
               <li><span aria-hidden="true">－</span> Removed findings: <strong>{{ s.counts.removedFindings }}</strong></li>
               <li>
                 <span aria-hidden="true">◆</span> Score:
-                <strong *ngIf="s.scoreChange as sc; else noScore">{{ num(sc.from) }} → {{ num(sc.to) }}</strong>
-                <ng-template #noScore><strong>no change</strong></ng-template>
+                @if (s.scoreChange; as sc) {
+                  <strong>{{ num(sc.from) }} → {{ num(sc.to) }}</strong>
+                } @else {
+                  <strong>no change</strong>
+                }
               </li>
             </ul>
-            <p class="notice" *ngIf="s.partial">Summary based on the most recent 100 events</p>
-          </ng-container>
-        </ng-container>
+            @if (s.partial) {
+              <p class="notice">Summary based on the most recent 100 events</p>
+            }
+          }
+        }
       </section>
-
       <section class="card" aria-labelledby="events-title">
         <div class="topbar">
           <h2 id="events-title">Events</h2>
@@ -71,42 +87,58 @@ interface EventRow {
             Order: {{ order() === 'desc' ? 'newest first' : 'oldest first' }}
           </button>
         </div>
-
-        <p class="muted" role="status" aria-live="polite" *ngIf="loading()">Loading events...</p>
-        <div *ngIf="error()">
-          <p class="error" role="alert">{{ error() }}</p>
-          <button type="button" (click)="load()">Retry</button>
-        </div>
-
-        <p class="muted empty" *ngIf="!loading() && !error() && total() === 0">
-          No events yet. Run a scan from the <a routerLink="/investigation">dashboard</a>.
-        </p>
-
-        <ol class="events" *ngIf="!error() && rows().length > 0">
-          <li *ngFor="let r of rows(); trackBy: trackRow" class="event">
-            <span class="icon" aria-hidden="true">{{ r.d.icon }}</span>
-            <div class="body">
-              <div class="line">
-                <strong class="label">{{ r.d.label }}</strong>
-                <time class="muted" *ngIf="r.createdAt" [attr.datetime]="r.createdAt">{{ r.createdAt | date: 'medium' }}</time>
-              </div>
-              <div class="detail" *ngIf="r.d.detail">{{ r.d.detail }}</div>
-              <div class="links">
-                <a *ngIf="r.d.reportFragment" [routerLink]="['/report', id()]" [fragment]="r.d.reportFragment">View finding in report</a>
-                <a *ngIf="r.d.graphRelated" [routerLink]="['/graph', id()]">Open graph</a>
-              </div>
-            </div>
-          </li>
-        </ol>
-
-        <div class="actions pager" *ngIf="total() > 0">
-          <button type="button" (click)="prev()" [disabled]="page() <= 1 || loading()">Previous</button>
-          <span class="muted">Page {{ page() }} / {{ totalPages() }}</span>
-          <button type="button" (click)="next()" [disabled]="page() >= totalPages() || loading()">Next</button>
-        </div>
+        @if (loading()) {
+          <p class="muted" role="status" aria-live="polite">Loading events...</p>
+        }
+        @if (error()) {
+          <div>
+            <p class="error" role="alert">{{ error() }}</p>
+            <button type="button" (click)="load()">Retry</button>
+          </div>
+        }
+        @if (!loading() && !error() && total() === 0) {
+          <p class="muted empty">
+            No events yet. Run a scan from the <a routerLink="/investigation">dashboard</a>.
+          </p>
+        }
+        @if (!error() && rows().length > 0) {
+          <ol class="events">
+            @for (r of rows(); track trackRow($index, r)) {
+              <li class="event">
+                <span class="icon" aria-hidden="true">{{ r.d.icon }}</span>
+                <div class="body">
+                  <div class="line">
+                    <strong class="label">{{ r.d.label }}</strong>
+                    @if (r.createdAt) {
+                      <time class="muted" [attr.datetime]="r.createdAt">{{ r.createdAt | date: 'medium' }}</time>
+                    }
+                  </div>
+                  @if (r.d.detail) {
+                    <div class="detail">{{ r.d.detail }}</div>
+                  }
+                  <div class="links">
+                    @if (r.d.reportFragment) {
+                      <a [routerLink]="['/report', id()]" [fragment]="r.d.reportFragment">View finding in report</a>
+                    }
+                    @if (r.d.graphRelated) {
+                      <a [routerLink]="['/graph', id()]">Open graph</a>
+                    }
+                  </div>
+                </div>
+              </li>
+            }
+          </ol>
+        }
+        @if (total() > 0) {
+          <div class="actions pager">
+            <button type="button" (click)="prev()" [disabled]="page() <= 1 || loading()">Previous</button>
+            <span class="muted">Page {{ page() }} / {{ totalPages() }}</span>
+            <button type="button" (click)="next()" [disabled]="page() >= totalPages() || loading()">Next</button>
+          </div>
+        }
       </section>
-    </ng-container>
-  `,
+    }
+    `,
   styles: [
     `
       .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; }

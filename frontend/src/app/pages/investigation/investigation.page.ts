@@ -25,7 +25,7 @@ const KNOWN_STATUSES = ['created', 'running', 'completed', 'failed'];
     <section class="card">
       <h1>Investigations</h1>
       <p class="muted">Create and manage your investigations.</p>
-
+    
       <form [formGroup]="createForm" (ngSubmit)="create()" novalidate class="create-form">
         <div class="row">
           <label>Label
@@ -42,76 +42,93 @@ const KNOWN_STATUSES = ['created', 'running', 'completed', 'failed'];
             <input type="text" formControlName="inputValue" />
           </label>
         </div>
-
+    
         <label class="consent">
           <input type="checkbox" formControlName="consent" />
           <span>I confirm I own this target or am authorized to assess it</span>
         </label>
-
-        <div class="error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</div>
+    
+        @if (errorMessage) {
+          <div class="error" role="alert">{{ errorMessage }}</div>
+        }
         <div class="actions">
           <button type="submit" [disabled]="loadingCreate || createForm.invalid || !createForm.controls.consent.value">New investigation</button>
         </div>
       </form>
     </section>
-
+    
     <section class="card">
       <h2>Your investigations</h2>
-      <div class="error" role="alert" *ngIf="listError">{{ listError }}</div>
-      <p class="muted" role="status" aria-live="polite" *ngIf="loadingList">Loading investigations...</p>
-      <p class="muted" *ngIf="!loadingList && investigations.length === 0">No investigations found.</p>
-
-      <div class="table-wrap" *ngIf="investigations.length > 0">
-        <table>
-          <thead>
-            <tr>
-              <th>Label</th>
-              <th>Type</th>
-              <th>Status</th>
-              <th>Created</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let inv of investigations">
-              <td>{{ inv.label }}</td>
-              <td>{{ inv.inputType }}</td>
-              <td>
-                <span [class]="'badge badge-' + badgeClass(inv)" role="status" aria-live="polite" [attr.data-testid]="'status-' + inv._id">
-                  <span class="spinner" *ngIf="displayStatus(inv) === 'running'" role="img" aria-label="Scan in progress"></span>
-                  <span class="badge-icon" aria-hidden="true">{{ statusIcon(inv) }}</span>
-                  <span class="badge-text">{{ displayStatus(inv) }}</span>
-                </span>
-                <div *ngIf="rowMessages[inv._id] as m" [attr.role]="m.alert ? 'alert' : 'status'" [attr.aria-live]="m.alert ? null : 'polite'" [class.error]="m.alert" [class.muted]="!m.alert" class="row-msg">{{ m.text }}</div>
-              </td>
-              <td>{{ inv.createdAt | date:'medium' }}</td>
-              <td>
-                <div class="actions" *ngIf="pendingDeleteId !== inv._id; else confirmDelete">
-                  <button type="button" class="run-scan" (click)="runScan(inv)" [disabled]="runDisabled(inv)" [attr.data-testid]="'run-' + inv._id">Run scan</button>
-                  <a [routerLink]="['/graph', inv._id]">Open graph</a>
-                  <a [routerLink]="['/timeline', inv._id]">Timeline</a>
-                  <a [routerLink]="['/report', inv._id]">Report</a>
-                  <button type="button" (click)="confirm(inv._id)" [disabled]="loadingDeleteId === inv._id">Delete</button>
-                </div>
-                <ng-template #confirmDelete>
-                  <div class="actions">
-                    <button type="button" (click)="remove(inv._id)" [disabled]="loadingDeleteId === inv._id">Confirm delete</button>
-                    <button type="button" (click)="cancelConfirm()" [disabled]="loadingDeleteId === inv._id">Cancel</button>
-                  </div>
-                </ng-template>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
+      @if (listError) {
+        <div class="error" role="alert">{{ listError }}</div>
+      }
+      @if (loadingList) {
+        <p class="muted" role="status" aria-live="polite">Loading investigations...</p>
+      }
+      @if (!loadingList && investigations.length === 0) {
+        <p class="muted">No investigations found.</p>
+      }
+    
+      @if (investigations.length > 0) {
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (inv of investigations; track inv) {
+                <tr>
+                  <td>{{ inv.label }}</td>
+                  <td>{{ inv.inputType }}</td>
+                  <td>
+                    <span [class]="'badge badge-' + badgeClass(inv)" role="status" aria-live="polite" [attr.data-testid]="'status-' + inv._id">
+                      @if (displayStatus(inv) === 'running') {
+                        <span class="spinner" role="img" aria-label="Scan in progress"></span>
+                      }
+                      <span class="badge-icon" aria-hidden="true">{{ statusIcon(inv) }}</span>
+                      <span class="badge-text">{{ displayStatus(inv) }}</span>
+                    </span>
+                    @if (rowMessages[inv._id]; as m) {
+                      <div [attr.role]="m.alert ? 'alert' : 'status'" [attr.aria-live]="m.alert ? null : 'polite'" [class.error]="m.alert" [class.muted]="!m.alert" class="row-msg">{{ m.text }}</div>
+                    }
+                  </td>
+                  <td>{{ inv.createdAt | date:'medium' }}</td>
+                  <td>
+                    @if (pendingDeleteId !== inv._id) {
+                      <div class="actions">
+                        <button type="button" class="run-scan" (click)="runScan(inv)" [disabled]="runDisabled(inv)" [attr.data-testid]="'run-' + inv._id">Run scan</button>
+                        <a [routerLink]="['/graph', inv._id]">Open graph</a>
+                        <a [routerLink]="['/timeline', inv._id]">Timeline</a>
+                        <a [routerLink]="['/report', inv._id]">Report</a>
+                        <button type="button" (click)="confirm(inv._id)" [disabled]="loadingDeleteId === inv._id">Delete</button>
+                      </div>
+                    } @else {
+                      <div class="actions">
+                        <button type="button" (click)="remove(inv._id)" [disabled]="loadingDeleteId === inv._id">Confirm delete</button>
+                        <button type="button" (click)="cancelConfirm()" [disabled]="loadingDeleteId === inv._id">Cancel</button>
+                      </div>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    
       <div class="actions pager">
         <button type="button" (click)="prevPage()" [disabled]="page <= 1 || loadingList">Previous</button>
         <span class="muted">Page {{ page }} / {{ totalPages }}</span>
         <button type="button" (click)="nextPage()" [disabled]="page >= totalPages || loadingList">Next</button>
       </div>
     </section>
-  `,
+    `,
   styles: [
     `
       .create-form { display:grid; gap:0.75rem; margin-top:1rem; }

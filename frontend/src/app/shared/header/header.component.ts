@@ -1,28 +1,35 @@
 import { Component } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { CommonModule } from '@angular/common';
+
 import { AuthService } from '../../core/auth/auth.service';
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [CommonModule, RouterLink],
+  imports: [RouterLink],
   template: `
     <header class="topbar">
       <div class="brand">ShadowTrace</div>
-      <nav class="nav" *ngIf="auth.isAuthenticated()" aria-label="Main">
-        <a routerLink="/investigation" *ngIf="auth.currentUser()?.role === 'investigator'">Investigations</a>
-        <a routerLink="/admin" *ngIf="auth.currentUser()?.role === 'admin'">Admin</a>
-      </nav>
-      <div class="user" *ngIf="auth.isAuthenticated(); else guest">
-        <span class="meta">{{ auth.currentUser()?.email }} ({{ auth.currentUser()?.role }})</span>
-        <button type="button" (click)="logout()">Logout</button>
-      </div>
-      <ng-template #guest>
+      @if (auth.isAuthenticated()) {
+        <nav class="nav" aria-label="Main">
+          @if (auth.currentUser()?.role === 'investigator') {
+            <a routerLink="/investigation">Investigations</a>
+          }
+          @if (auth.currentUser()?.role === 'admin') {
+            <a routerLink="/admin">Admin</a>
+          }
+        </nav>
+      }
+      @if (auth.isAuthenticated()) {
+        <div class="user">
+          <span class="meta">{{ auth.currentUser()?.email }} ({{ auth.currentUser()?.role }})</span>
+          <button type="button" (click)="logout()">Logout</button>
+        </div>
+      } @else {
         <a routerLink="/auth">Login</a>
-      </ng-template>
+      }
     </header>
-  `,
+    `,
   styles: [
     `
       .topbar { display:flex; gap:1rem; align-items:center; justify-content:space-between; padding:0.75rem 1rem; border-bottom:1px solid #ddd; flex-wrap:wrap; }

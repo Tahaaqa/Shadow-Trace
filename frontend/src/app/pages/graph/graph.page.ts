@@ -50,7 +50,7 @@ interface EntityPanelView {
           <a routerLink="/investigation">Back to investigations</a>
         </div>
       </div>
-
+    
       <div class="layout">
         <div class="graph-col">
           <div class="controls card-lite">
@@ -59,13 +59,15 @@ interface EntityPanelView {
             </label>
             <div class="types">
               <span class="muted">Node types:</span>
-              <label *ngFor="let t of nodeTypes()" class="type-toggle">
-                <input type="checkbox" [checked]="enabledTypes().has(t)" (change)="toggleType(t, $event)" />
-                <span>{{ t }}</span>
-              </label>
+              @for (t of nodeTypes(); track t) {
+                <label class="type-toggle">
+                  <input type="checkbox" [checked]="enabledTypes().has(t)" (change)="toggleType(t, $event)" />
+                  <span>{{ t }}</span>
+                </label>
+              }
             </div>
           </div>
-
+    
           <div class="legend card-lite" aria-label="Legend">
             <span class="legend-item"><span class="swatch email"></span>email</span>
             <span class="legend-item"><span class="swatch username"></span>username</span>
@@ -76,10 +78,10 @@ interface EntityPanelView {
             <span class="legend-item"><span class="swatch warning"></span>warning border / ⚠</span>
             <span class="legend-item"><span class="dashed"></span>low-confidence edge (&lt;0.6)</span>
           </div>
-
+    
           <div [hidden]="!truncated()" class="notice">Graph is truncated by the API (200-node cap). Some neighbors may be hidden.</div>
           <div [hidden]="!limitMessage()" class="notice">{{ limitMessage() }}</div>
-
+    
           <div class="cy-wrap">
             <div
               #cyContainer
@@ -88,7 +90,7 @@ interface EntityPanelView {
               [attr.data-node-count]="nodes().length"
               [attr.data-edge-count]="edges().length"
             ></div>
-
+    
             <div class="overlay" [hidden]="!(loading() || (!cyReady() && !error()))" role="status" aria-live="polite">
               <div class="overlay-card muted">Loading graph...</div>
             </div>
@@ -103,16 +105,16 @@ interface EntityPanelView {
             </div>
           </div>
         </div>
-
+    
         <aside class="panel card-lite">
           <h2>Node details</h2>
           <p class="muted" [hidden]="selectedNodeId()">Select a node to view details.</p>
-
+    
           <div [hidden]="!panelLoading()" class="muted">Loading entity...</div>
           <div [hidden]="!panelError()" class="error">{{ panelError() }}</div>
-
+    
           <div [hidden]="!selectedPanel()">
-            <ng-container *ngIf="selectedPanel() as panel">
+            @if (selectedPanel(); as panel) {
               <div class="panel-header">
                 <div>
                   <div class="muted">{{ panel.entity.type }}</div>
@@ -129,40 +131,54 @@ interface EntityPanelView {
                 <div>First seen: {{ panel.entity.firstSeenAt | date:'medium' }}</div>
                 <div>Last seen: {{ panel.entity.lastSeenAt | date:'medium' }}</div>
               </div>
-
               <h3>Findings</h3>
-              <p class="muted" *ngIf="panel.findings.length === 0">No findings.</p>
+              @if (panel.findings.length === 0) {
+                <p class="muted">No findings.</p>
+              }
               <ul class="list">
-                <li *ngFor="let f of panel.findings">
-                  <div class="item-title">{{ f.title }}</div>
-                  <div class="muted">{{ f.category }} / {{ f.severity }} / {{ f.source }} / conf {{ f.confidence }}</div>
-                  <a *ngIf="f.safeSourceUrl" [href]="f.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
-                </li>
+                @for (f of panel.findings; track f) {
+                  <li>
+                    <div class="item-title">{{ f.title }}</div>
+                    <div class="muted">{{ f.category }} / {{ f.severity }} / {{ f.source }} / conf {{ f.confidence }}</div>
+                    @if (f.safeSourceUrl) {
+                      <a [href]="f.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
+                    }
+                  </li>
+                }
               </ul>
-
               <h3>Connections</h3>
-              <p class="muted" *ngIf="panel.connections.length === 0">No connections.</p>
+              @if (panel.connections.length === 0) {
+                <p class="muted">No connections.</p>
+              }
               <ul class="list">
-                <li *ngFor="let c of panel.connections">
-                  <div class="item-title">{{ c.direction }} {{ c.relationship }}: {{ c.other.value }} ({{ c.other.type }})</div>
-                  <div class="muted">Confidence: {{ c.confidence }}</div>
-                  <div *ngIf="c.evidence.length > 0" class="evidence">
-                    <div class="muted">Evidence</div>
-                    <ul class="list nested">
-                      <li *ngFor="let ev of c.evidence">
-                        <div>{{ ev.title }} - {{ ev.source }} ({{ ev.confidence }})</div>
-                        <a *ngIf="ev.safeSourceUrl" [href]="ev.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
-                      </li>
-                    </ul>
-                  </div>
-                </li>
+                @for (c of panel.connections; track c) {
+                  <li>
+                    <div class="item-title">{{ c.direction }} {{ c.relationship }}: {{ c.other.value }} ({{ c.other.type }})</div>
+                    <div class="muted">Confidence: {{ c.confidence }}</div>
+                    @if (c.evidence.length > 0) {
+                      <div class="evidence">
+                        <div class="muted">Evidence</div>
+                        <ul class="list nested">
+                          @for (ev of c.evidence; track ev) {
+                            <li>
+                              <div>{{ ev.title }} - {{ ev.source }} ({{ ev.confidence }})</div>
+                              @if (ev.safeSourceUrl) {
+                                <a [href]="ev.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
+                              }
+                            </li>
+                          }
+                        </ul>
+                      </div>
+                    }
+                  </li>
+                }
               </ul>
-            </ng-container>
+            }
           </div>
         </aside>
       </div>
     </section>
-  `,
+    `,
   styles: [
     `
       .topbar { display:flex; justify-content:space-between; gap:1rem; align-items:flex-start; }

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Subject, VirtualTimeScheduler, of } from 'rxjs';
 import { InvestigationPage } from './investigation.page';
@@ -34,7 +34,7 @@ describe('InvestigationPage (dashboard scan control)', () => {
     listSpy = jasmine.createSpy('list').and.callFake(() => of(listOf(listStatus)));
     const providers: any[] = [
       provideRouter([]),
-      provideHttpClient(),
+      provideHttpClient(withXhr()),
       provideHttpClientTesting(),
       { provide: InvestigationService, useValue: { list: listSpy, create: () => of({}), delete: () => of(void 0) } },
       { provide: POLL_SCHEDULER, useValue: vts },

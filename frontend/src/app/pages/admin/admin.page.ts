@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, inject, signal, viewChildren, DOCUMENT } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal, viewChildren, DOCUMENT, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Subscription } from 'rxjs';
 import { AdminService } from '../../core/admin/admin.service';
@@ -216,6 +216,7 @@ const totalPages = (total: unknown, limit: unknown): number => {
       }
     </section>
     `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       h1, h2 { margin:0.25rem 0 0.75rem; }

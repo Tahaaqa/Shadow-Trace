@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
@@ -30,6 +30,7 @@ import { AuthService } from '../../core/auth/auth.service';
       }
     </header>
     `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       .topbar { display:flex; gap:1rem; align-items:center; justify-content:space-between; padding:0.75rem 1rem; border-bottom:1px solid #ddd; flex-wrap:wrap; }

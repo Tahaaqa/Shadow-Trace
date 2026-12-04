@@ -1,4 +1,4 @@
-import { Component, DestroyRef, Injector, afterNextRender, inject, signal, DOCUMENT } from '@angular/core';
+import { Component, DestroyRef, Injector, afterNextRender, inject, signal, DOCUMENT, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -368,6 +368,7 @@ export const toReportView = (r: InvestigationReport): ReportView => {
       </section>
     }
     `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; }

@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CanActivateFn, Route, Router, UrlTree, provideRouter } from '@angular/router';
 import { authGuard, guestGuard } from './auth.guard';
@@ -36,7 +36,7 @@ describe('auth guards', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideRouter([]), provideHttpClient(withXhr()), provideHttpClientTesting()],
     });
     auth = TestBed.inject(AuthService);
     router = TestBed.inject(Router);

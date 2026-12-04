@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -46,6 +46,7 @@ import { homeForRole } from '../../core/auth/role.guard';
       </form>
     </section>
     `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       .auth { max-width: 520px; margin: 2rem auto; }

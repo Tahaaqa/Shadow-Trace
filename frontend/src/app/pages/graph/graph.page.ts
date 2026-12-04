@@ -12,6 +12,7 @@ import {
   inject,
   signal,
   viewChild,
+  ChangeDetectionStrategy
 } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, RouterLink } from "@angular/router";
@@ -179,6 +180,7 @@ interface EntityPanelView {
       </div>
     </section>
     `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       .topbar { display:flex; justify-content:space-between; gap:1rem; align-items:flex-start; }

@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, ChangeDetectionStrategy } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -129,6 +129,7 @@ const KNOWN_STATUSES = ['created', 'running', 'completed', 'failed'];
       </div>
     </section>
     `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       .create-form { display:grid; gap:0.75rem; margin-top:1rem; }

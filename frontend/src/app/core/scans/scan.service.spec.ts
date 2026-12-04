@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { VirtualTimeScheduler } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -26,7 +26,7 @@ describe('ScanService.runAndWatch', () => {
   beforeEach(() => {
     vts = new VirtualTimeScheduler();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: POLL_SCHEDULER, useValue: vts }],
+      providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), { provide: POLL_SCHEDULER, useValue: vts }],
     });
     service = TestBed.inject(ScanService);
     http = TestBed.inject(HttpTestingController);

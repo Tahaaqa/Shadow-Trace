@@ -17,11 +17,12 @@ export const routes: Routes = [
     data: { roles: ['investigator', 'admin'] },
   },
   {
-    path: 'graph',
+    path: 'graph/:id',
     component: GraphPage,
     canActivate: [authGuard, roleGuard],
     data: { roles: ['investigator', 'admin'] },
   },
+  { path: 'graph', pathMatch: 'full', redirectTo: 'investigation' },
   {
     path: 'timeline',
     component: TimelinePage,

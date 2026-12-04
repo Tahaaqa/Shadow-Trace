@@ -1,0 +1,94 @@
+﻿import { applyFilters, isLowConfidenceEdge, mergeGraph, nodeSize, safeExternalUrl, toCytoscapeElements } from "./graph.utils";
+import { GraphEdge, GraphNode } from "./graph.model";
+
+const node = (id: string, overrides: Partial<GraphNode> = {}): GraphNode => ({
+  id,
+  type: "email",
+  value: id,
+  confidence: 0.8,
+  firstSeenAt: "2026-01-01T00:00:00.000Z",
+  lastSeenAt: "2026-01-01T00:00:00.000Z",
+  degree: 1,
+  warning: false,
+  ...overrides,
+});
+
+const edge = (id: string, from: string, to: string, overrides: Partial<GraphEdge> = {}): GraphEdge => ({
+  id,
+  from,
+  to,
+  relationship: "REL",
+  confidence: 0.8,
+  firstSeenAt: "2026-01-01T00:00:00.000Z",
+  evidenceCount: 1,
+  ...overrides,
+});
+
+describe("graph.utils", () => {
+  it("mergeGraph dedupes nodes and edges by id and reports only the new ids", () => {
+    const current = { nodes: [node("n1")], edges: [edge("e1", "n1", "n2")] };
+    const incoming = { nodes: [node("n1"), node("n2")], edges: [edge("e1", "n1", "n2"), edge("e2", "n2", "n3")] };
+    const result = mergeGraph(current, incoming);
+    expect("limitExceeded" in result).toBeFalse();
+    if ("limitExceeded" in result) return;
+    expect(result.nodes.map((n) => n.id).sort()).toEqual(["n1", "n2"]);
+    expect(result.edges.map((e) => e.id).sort()).toEqual(["e1", "e2"]);
+    expect(result.newNodeIds).toEqual(["n2"]);
+    expect(result.newEdgeIds).toEqual(["e2"]);
+  });
+
+  it("mergeGraph replaces existing node/edge data and enforces 500-node limit before merge", () => {
+    const current = { nodes: [node("n1", { degree: 1, warning: false, confidence: 0.2 })], edges: [edge("e1", "n1", "n2", { confidence: 0.2 })] };
+    const incoming = {
+      nodes: [node("n1", { degree: 9, warning: true, confidence: 0.9 })],
+      edges: [edge("e1", "n1", "n2", { confidence: 0.95, evidenceCount: 3 })],
+    };
+    const replaced = mergeGraph(current, incoming);
+    expect("limitExceeded" in replaced).toBeFalse();
+    if ("limitExceeded" in replaced) return;
+    expect(replaced.nodes.find((n) => n.id === "n1")?.degree).toBe(9);
+    expect(replaced.nodes.find((n) => n.id === "n1")?.warning).toBeTrue();
+    expect(replaced.nodes.find((n) => n.id === "n1")?.confidence).toBe(0.9);
+    expect(replaced.edges.find((e) => e.id === "e1")?.confidence).toBe(0.95);
+
+    const manyCurrent = { nodes: Array.from({ length: 500 }, (_, i) => node(`c${i}`)), edges: [] as GraphEdge[] };
+    const overLimit = mergeGraph(manyCurrent, { nodes: [node("new")], edges: [] });
+    expect(overLimit).toEqual({ limitExceeded: true });
+  });
+
+  it("nodeSize grows with confidence; isLowConfidenceEdge is true below 0.6 and false at 0.6", () => {
+    expect(nodeSize(0.9)).toBeGreaterThan(nodeSize(0.1));
+    expect(isLowConfidenceEdge(0.59)).toBeTrue();
+    expect(isLowConfidenceEdge(0.6)).toBeFalse();
+  });
+
+  it("safeExternalUrl accepts https and http, and returns null for javascript:, data:, vbscript: and malformed input", () => {
+    expect(safeExternalUrl("https://example.com/path")).toBe("https://example.com/path");
+    expect(safeExternalUrl("http://example.com")).toBe("http://example.com/");
+    expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
+    expect(safeExternalUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(safeExternalUrl("vbscript:msgbox(1)")).toBeNull();
+    expect(safeExternalUrl("not a url")).toBeNull();
+  });
+
+  it("applyFilters hides low-confidence nodes and the edges touching hidden nodes", () => {
+    const nodes = [node("n1", { confidence: 0.9, type: "email" }), node("n2", { confidence: 0.2, type: "domain" }), node("n3", { confidence: 0.9, type: "domain" })];
+    const edges = [edge("e1", "n1", "n2"), edge("e2", "n1", "n3")];
+    const result = applyFilters(nodes, edges, { minConfidence: 0.5, enabledTypes: new Set(["email", "domain"]) });
+    expect(Array.from(result.visibleNodeIds).sort()).toEqual(["n1", "n3"]);
+    expect(Array.from(result.visibleEdgeIds)).toEqual(["e2"]);
+  });
+
+  it("toCytoscapeElements marks warning nodes and low-confidence edges with the right classes", () => {
+    const nodes = [node("n1", { warning: true, value: "warned" }), node("n2", { warning: false })];
+    const edges = [edge("e1", "n1", "n2", { confidence: 0.5 }), edge("e2", "n1", "n2", { confidence: 0.7 })];
+    const els = toCytoscapeElements(nodes, edges);
+    const warnNode = els.find((e) => e.data["id"] === "n1");
+    const lowEdge = els.find((e) => e.data["id"] === "e1");
+    const highEdge = els.find((e) => e.data["id"] === "e2");
+    expect(warnNode?.classes).toContain("warning");
+    expect(String(warnNode?.data["label"])).toContain("⚠ ");
+    expect(lowEdge?.classes).toContain("low-confidence");
+    expect(highEdge?.classes ?? "").not.toContain("low-confidence");
+  });
+});

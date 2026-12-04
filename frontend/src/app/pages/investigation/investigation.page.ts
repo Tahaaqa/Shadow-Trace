@@ -2,13 +2,14 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
+import { RouterLink } from '@angular/router';
 import { InvestigationService } from '../../core/investigations/investigation.service';
 import { Investigation } from '../../core/investigations/investigation.models';
 
 @Component({
   selector: 'app-investigation-page',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink],
   template: `
     <section class="card">
       <h1>Investigations</h1>
@@ -67,6 +68,7 @@ import { Investigation } from '../../core/investigations/investigation.models';
               <td>{{ inv.createdAt | date:'medium' }}</td>
               <td>
                 <div class="actions" *ngIf="pendingDeleteId !== inv._id; else confirmDelete">
+                  <a [routerLink]="['/graph', inv._id]">Open graph</a>
                   <button type="button" (click)="confirm(inv._id)" [disabled]="loadingDeleteId === inv._id">Delete</button>
                 </div>
                 <ng-template #confirmDelete>

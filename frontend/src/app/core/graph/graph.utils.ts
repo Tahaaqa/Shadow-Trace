@@ -17,6 +17,14 @@ export const nodeSize = (confidence: number): number => {
   return 24 + c * 36;
 };
 
+/** Edge width in px from confidence: 1px at 0.3 or less, linear up to 4px at 1.0, clamped. NaN gives 1px. */
+export const edgeWidth = (confidence: number): number => {
+  const c = typeof confidence === "number" && Number.isFinite(confidence) ? confidence : 0;
+  if (c <= 0.3) return 1;
+  if (c >= 1) return 4;
+  return 1 + ((c - 0.3) / 0.7) * 3;
+};
+
 export const isLowConfidenceEdge = (confidence: number): boolean => confidence < 0.6;
 
 export const safeExternalUrl = (url: string): string | null => {
@@ -114,6 +122,7 @@ export const toCytoscapeElements = (nodes: GraphNode[], edges: GraphEdge[]): Cyt
         relationship: edge.relationship,
         confidence: edge.confidence,
         evidenceCount: edge.evidenceCount,
+        width: edgeWidth(edge.confidence),
       },
       classes,
     };

@@ -10,11 +10,8 @@ import { AuthService } from '../../core/auth/auth.service';
   template: `
     <header class="topbar">
       <div class="brand">ShadowTrace</div>
-      <nav class="nav" *ngIf="auth.isAuthenticated()">
-        <a routerLink="/investigation">Investigation</a>
-        <a routerLink="/graph">Graph</a>
-        <a routerLink="/timeline">Timeline</a>
-        <a routerLink="/report">Report</a>
+      <nav class="nav" *ngIf="auth.isAuthenticated()" aria-label="Main">
+        <a routerLink="/investigation" *ngIf="auth.currentUser()?.role === 'investigator'">Investigations</a>
         <a routerLink="/admin" *ngIf="auth.currentUser()?.role === 'admin'">Admin</a>
       </nav>
       <div class="user" *ngIf="auth.isAuthenticated(); else guest">

@@ -3,10 +3,10 @@ import { authGuard, guestGuard } from './core/auth/auth.guard';
 import { roleGuard } from './core/auth/role.guard';
 import { AuthPage } from './pages/auth/auth.page';
 import { InvestigationPage } from './pages/investigation/investigation.page';
-import { GraphPage } from './pages/graph/graph.page';
-import { TimelinePage } from './pages/timeline/timeline.page';
-import { ReportPage } from './pages/report/report.page';
 import { AdminPage } from './pages/admin/admin.page';
+import { NoAccessPage } from './pages/no-access/no-access.page';
+
+const INVESTIGATOR_ONLY = { roles: ['investigator'] };
 
 export const routes: Routes = [
   { path: 'auth', component: AuthPage, canActivate: [guestGuard] },
@@ -14,33 +14,36 @@ export const routes: Routes = [
     path: 'investigation',
     component: InvestigationPage,
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['investigator', 'admin'] },
+    data: INVESTIGATOR_ONLY,
   },
   {
     path: 'graph/:id',
-    component: GraphPage,
+    loadComponent: () => import('./pages/graph/graph.page').then((m) => m.GraphPage),
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['investigator', 'admin'] },
+    data: INVESTIGATOR_ONLY,
   },
   { path: 'graph', pathMatch: 'full', redirectTo: 'investigation' },
   {
-    path: 'timeline',
-    component: TimelinePage,
+    path: 'timeline/:id',
+    loadComponent: () => import('./pages/timeline/timeline.page').then((m) => m.TimelinePage),
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['investigator', 'admin'] },
+    data: INVESTIGATOR_ONLY,
   },
+  { path: 'timeline', pathMatch: 'full', redirectTo: 'investigation' },
   {
-    path: 'report',
-    component: ReportPage,
+    path: 'report/:id',
+    loadComponent: () => import('./pages/report/report.page').then((m) => m.ReportPage),
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['investigator', 'admin'] },
+    data: INVESTIGATOR_ONLY,
   },
+  { path: 'report', pathMatch: 'full', redirectTo: 'investigation' },
   {
     path: 'admin',
     component: AdminPage,
     canActivate: [authGuard, roleGuard],
     data: { roles: ['admin'] },
   },
+  { path: 'no-access', component: NoAccessPage, canActivate: [authGuard] },
   { path: '', pathMatch: 'full', redirectTo: 'investigation' },
   { path: '**', redirectTo: 'investigation' },
 ];

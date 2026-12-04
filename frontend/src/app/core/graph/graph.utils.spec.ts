@@ -1,4 +1,4 @@
-﻿import { applyFilters, isLowConfidenceEdge, mergeGraph, nodeSize, safeExternalUrl, toCytoscapeElements } from "./graph.utils";
+﻿import { applyFilters, edgeWidth, isLowConfidenceEdge, mergeGraph, nodeSize, safeExternalUrl, toCytoscapeElements } from "./graph.utils";
 import { GraphEdge, GraphNode } from "./graph.model";
 
 const node = (id: string, overrides: Partial<GraphNode> = {}): GraphNode => ({
@@ -90,5 +90,31 @@ describe("graph.utils", () => {
     expect(String(warnNode?.data["label"])).toContain("⚠ ");
     expect(lowEdge?.classes).toContain("low-confidence");
     expect(highEdge?.classes ?? "").not.toContain("low-confidence");
+  });
+
+  it("edgeWidth is 1 at or below 0.3, 4 at 1.0, clamped and monotonic", () => {
+    expect(edgeWidth(0)).toBe(1);
+    expect(edgeWidth(0.3)).toBe(1);
+    expect(edgeWidth(0.2)).toBe(1);
+    expect(edgeWidth(-5)).toBe(1);
+    expect(edgeWidth(1)).toBe(4);
+    expect(edgeWidth(7)).toBe(4);
+    expect(edgeWidth(NaN)).toBe(1);
+    expect(edgeWidth(Infinity)).toBe(1);
+    let prev = 0;
+    for (let i = 0; i <= 120; i++) {
+      const w = edgeWidth(i / 100);
+      expect(w).toBeGreaterThanOrEqual(prev);
+      expect(w).toBeGreaterThanOrEqual(1);
+      expect(w).toBeLessThanOrEqual(4);
+      prev = w;
+    }
+    expect(edgeWidth(0.65)).toBeCloseTo(2.5, 5);
+  });
+
+  it("toCytoscapeElements puts the edge width in the edge data", () => {
+    const els = toCytoscapeElements([node("n1"), node("n2")], [edge("e1", "n1", "n2", { confidence: 1 })]);
+    const e = els.find((x) => x.data["id"] === "e1");
+    expect(e?.data["width"]).toBe(4);
   });
 });

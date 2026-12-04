@@ -1,10 +1,21 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { InvestigationService } from '../../core/investigations/investigation.service';
-import { Investigation } from '../../core/investigations/investigation.models';
+import { Investigation, InvestigationListResponse } from '../../core/investigations/investigation.models';
+import { ScanService } from '../../core/scans/scan.service';
+import { ALREADY_RUNNING_MESSAGE, ScanState } from '../../core/scans/scan.models';
+import { POLL_SCHEDULER, pollUntil } from '../../core/scans/scan.poller';
+import { truncate } from '../../core/text.utils';
+
+export const LIST_REFRESH_INTERVAL_MS = 2000;
+export const LIST_REFRESH_MAX_POLLS = 60;
+export const LIST_REFRESH_MAX_ERRORS = 3;
+
+const KNOWN_STATUSES = ['created', 'running', 'completed', 'failed'];
 
 @Component({
   selector: 'app-investigation-page',
@@ -37,7 +48,7 @@ import { Investigation } from '../../core/investigations/investigation.models';
           <span>I confirm I own this target or am authorized to assess it</span>
         </label>
 
-        <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
+        <div class="error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</div>
         <div class="actions">
           <button type="submit" [disabled]="loadingCreate || createForm.invalid || !createForm.controls.consent.value">New investigation</button>
         </div>
@@ -46,7 +57,8 @@ import { Investigation } from '../../core/investigations/investigation.models';
 
     <section class="card">
       <h2>Your investigations</h2>
-      <div class="error" *ngIf="listError">{{ listError }}</div>
+      <div class="error" role="alert" *ngIf="listError">{{ listError }}</div>
+      <p class="muted" role="status" aria-live="polite" *ngIf="loadingList">Loading investigations...</p>
       <p class="muted" *ngIf="!loadingList && investigations.length === 0">No investigations found.</p>
 
       <div class="table-wrap" *ngIf="investigations.length > 0">
@@ -64,11 +76,21 @@ import { Investigation } from '../../core/investigations/investigation.models';
             <tr *ngFor="let inv of investigations">
               <td>{{ inv.label }}</td>
               <td>{{ inv.inputType }}</td>
-              <td>{{ inv.status }}</td>
+              <td>
+                <span [class]="'badge badge-' + badgeClass(inv)" role="status" aria-live="polite" [attr.data-testid]="'status-' + inv._id">
+                  <span class="spinner" *ngIf="displayStatus(inv) === 'running'" role="img" aria-label="Scan in progress"></span>
+                  <span class="badge-icon" aria-hidden="true">{{ statusIcon(inv) }}</span>
+                  <span class="badge-text">{{ displayStatus(inv) }}</span>
+                </span>
+                <div *ngIf="rowMessages[inv._id] as m" [attr.role]="m.alert ? 'alert' : 'status'" [attr.aria-live]="m.alert ? null : 'polite'" [class.error]="m.alert" [class.muted]="!m.alert" class="row-msg">{{ m.text }}</div>
+              </td>
               <td>{{ inv.createdAt | date:'medium' }}</td>
               <td>
                 <div class="actions" *ngIf="pendingDeleteId !== inv._id; else confirmDelete">
+                  <button type="button" class="run-scan" (click)="runScan(inv)" [disabled]="runDisabled(inv)" [attr.data-testid]="'run-' + inv._id">Run scan</button>
                   <a [routerLink]="['/graph', inv._id]">Open graph</a>
+                  <a [routerLink]="['/timeline', inv._id]">Timeline</a>
+                  <a [routerLink]="['/report', inv._id]">Report</a>
                   <button type="button" (click)="confirm(inv._id)" [disabled]="loadingDeleteId === inv._id">Delete</button>
                 </div>
                 <ng-template #confirmDelete>
@@ -98,10 +120,27 @@ import { Investigation } from '../../core/investigations/investigation.models';
       .table-wrap { overflow-x:auto; }
       .pager { margin-top: 1rem; align-items:center; }
       h2 { margin-top: 0; }
+      .badge { display:inline-flex; align-items:center; gap:0.3rem; padding:0.1rem 0.5rem; border:1px solid #94a3b8; border-radius:999px; font-size:0.85rem; white-space:nowrap; }
+      .badge-running { border-color:#2563eb; }
+      .badge-completed { border-color:#15803d; }
+      .badge-failed { border-color:#b91c1c; }
+      .spinner { width:0.8rem; height:0.8rem; border:2px solid #93c5fd; border-top-color:#1d4ed8; border-radius:50%; display:inline-block; animation:spin 0.9s linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+      .row-msg { font-size:0.85rem; margin:0.25rem 0 0; max-width:22rem; }
     `,
   ],
 })
-export class InvestigationPage implements OnInit {
+export class InvestigationPage implements OnInit, OnDestroy {
+  private readonly scanService = inject(ScanService);
+  private readonly scheduler = inject(POLL_SCHEDULER);
+  /** Latest scan state per investigation id, from runAndWatch. */
+  scanStates: Record<string, ScanState> = {};
+  rowMessages: Record<string, { text: string; alert: boolean }> = {};
+  private readonly scanSubs = new Map<string, Subscription>();
+  private listRefreshSub: Subscription | null = null;
+  private destroyed = false;
+
   investigations: Investigation[] = [];
   page = 1;
   limit = 10;
@@ -131,20 +170,159 @@ export class InvestigationPage implements OnInit {
     this.load();
   }
 
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    this.scanSubs.forEach((sub) => sub.unsubscribe());
+    this.scanSubs.clear();
+    this.stopListRefresh();
+  }
+
+  isWatching(id: string): boolean {
+    const st = this.scanStates[id];
+    return this.scanSubs.has(id) && !!st && (st.phase === 'starting' || st.phase === 'running');
+  }
+
+  /** Status text shown in the badge: created, running, completed, failed (or a truncated unknown value). */
+  displayStatus(inv: Investigation): string {
+    if (this.isWatching(inv._id)) return 'running';
+    const st = this.scanStates[inv._id];
+    if (st?.phase === 'completed') return 'completed';
+    if (st?.phase === 'failed') return 'failed';
+    return typeof inv.status === 'string' && inv.status ? truncate(inv.status, 30) : 'unknown';
+  }
+
+  badgeClass(inv: Investigation): string {
+    const s = this.displayStatus(inv);
+    return KNOWN_STATUSES.includes(s) ? s : 'other';
+  }
+
+  statusIcon(inv: Investigation): string {
+    switch (this.displayStatus(inv)) {
+      case 'completed': return '✓';
+      case 'failed': return '✕';
+      case 'running': return '';
+      case 'created': return '○';
+      default: return '?';
+    }
+  }
+
+  runDisabled(inv: Investigation): boolean {
+    return inv.status === 'running' || this.scanSubs.has(inv._id) || this.displayStatus(inv) === 'running';
+  }
+
+  runScan(inv: Investigation): void {
+    const id = inv._id;
+    if (this.destroyed || this.runDisabled(inv)) return;
+    delete this.rowMessages[id];
+    this.scanStates[id] = { phase: 'starting' };
+    const sub = new Subscription();
+    this.scanSubs.set(id, sub);
+    sub.add(
+      this.scanService.runAndWatch(id).subscribe({
+        next: (state) => this.onScanState(id, state),
+        complete: () => {
+          if (this.scanSubs.get(id) === sub) this.scanSubs.delete(id);
+        },
+        error: () => {
+          if (this.scanSubs.get(id) === sub) this.scanSubs.delete(id);
+          this.rowMessages[id] = { text: 'Something went wrong', alert: true };
+          delete this.scanStates[id];
+        },
+      })
+    );
+  }
+
+  private onScanState(id: string, state: ScanState): void {
+    this.scanStates[id] = state;
+    switch (state.phase) {
+      case 'completed':
+        this.scanSubs.delete(id);
+        this.rowMessages[id] = { text: 'Scan completed', alert: false };
+        this.load();
+        break;
+      case 'failed':
+        this.scanSubs.delete(id);
+        this.rowMessages[id] = { text: state.message, alert: true };
+        this.load();
+        break;
+      case 'timeout':
+        this.scanSubs.delete(id);
+        this.rowMessages[id] = { text: state.message, alert: false };
+        break;
+      case 'poll-error':
+        this.scanSubs.delete(id);
+        this.rowMessages[id] = { text: state.message, alert: true };
+        break;
+      case 'error':
+        this.scanSubs.delete(id);
+        delete this.scanStates[id];
+        this.rowMessages[id] = { text: state.message, alert: true };
+        if (state.status === 409 && state.message === ALREADY_RUNNING_MESSAGE) this.load();
+        break;
+      default:
+        break;
+    }
+  }
+
+  private hasUnwatchedRunning(items: Investigation[]): boolean {
+    return items.some((i) => i.status === 'running' && !this.scanSubs.has(i._id));
+  }
+
+  /** Bounded refresh of the list while a row is running that no local poll watches. */
+  private maybeStartListRefresh(): void {
+    if (this.destroyed || this.listRefreshSub || !this.hasUnwatchedRunning(this.investigations)) return;
+    const page = this.page;
+    const limit = this.limit;
+    this.listRefreshSub = pollUntil(
+      () => this.investigationsService.list(page, limit),
+      (res) => !this.hasUnwatchedRunning(Array.isArray(res?.items) ? res.items : []),
+      {
+        intervalMs: LIST_REFRESH_INTERVAL_MS,
+        maxPolls: LIST_REFRESH_MAX_POLLS,
+        maxConsecutiveErrors: LIST_REFRESH_MAX_ERRORS,
+        scheduler: this.scheduler,
+      }
+    ).subscribe({
+      next: (ev) => {
+        if (ev.type === 'value' || ev.type === 'done') this.applyList(ev.value);
+      },
+      complete: () => {
+        this.listRefreshSub = null;
+      },
+    });
+  }
+
+  private stopListRefresh(): void {
+    this.listRefreshSub?.unsubscribe();
+    this.listRefreshSub = null;
+  }
+
+  private applyList(res: InvestigationListResponse): void {
+    this.investigations = Array.isArray(res?.items) ? res.items : [];
+    this.total = typeof res?.total === 'number' ? res.total : 0;
+    this.page = typeof res?.page === 'number' ? res.page : this.page;
+    this.limit = typeof res?.limit === 'number' && res.limit > 0 ? res.limit : this.limit;
+    // terminal local states are replaced by the server status once the list is fresh
+    for (const inv of this.investigations) {
+      const st = this.scanStates[inv._id];
+      if (st && (st.phase === 'completed' || st.phase === 'failed') && inv.status !== 'running') delete this.scanStates[inv._id];
+    }
+  }
+
   get totalPages(): number {
     return Math.max(1, Math.ceil(this.total / this.limit));
   }
 
   load(): void {
+    if (this.destroyed) return;
+    this.stopListRefresh();
     this.loadingList = true;
     this.listError = '';
     this.investigationsService.list(this.page, this.limit).subscribe({
       next: (res) => {
-        this.investigations = res.items;
-        this.total = res.total;
-        this.page = res.page;
-        this.limit = res.limit;
+        this.applyList(res);
         this.loadingList = false;
+        this.maybeStartListRefresh();
       },
       error: (err: unknown) => {
         this.loadingList = false;

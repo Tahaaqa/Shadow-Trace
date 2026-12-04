@@ -44,10 +44,11 @@ describe("GraphPage", () => {
     return { fixture, component: fixture.componentInstance, graphService };
   }
 
-  it("while graph request pending, .cy-container exists and cy is created", () => {
+  it("while graph request pending, .cy-container exists and cy is created", async () => {
     const pending = new Subject<GraphResponse>();
     const { fixture, component } = setup(pending.asObservable());
     fixture.detectChanges(); // ngOnInit/constructor subscriptions
+    await component.cyLoad;
     fixture.detectChanges();
 
     const container: HTMLElement | null = fixture.nativeElement.querySelector(".cy-container");
@@ -58,6 +59,7 @@ describe("GraphPage", () => {
   it("when mocked graph resolves with 3 nodes and 2 edges, cy contains exactly 3 nodes and 2 edges", async () => {
     const { fixture, component } = setup(of(graphResponse));
     fixture.detectChanges();
+    await component.cyLoad;
     await fixture.whenStable();
     fixture.detectChanges();
     await fixture.whenStable();
@@ -75,6 +77,7 @@ describe("GraphPage", () => {
     const { fixture, component } = setup(immediate.asObservable());
     // detectChanges runs full lifecycle; data already available from BehaviorSubject
     fixture.detectChanges();
+    await component.cyLoad;
     await fixture.whenStable();
     fixture.detectChanges();
     await fixture.whenStable();
@@ -83,5 +86,26 @@ describe("GraphPage", () => {
     expect(component.cyReady()).toBeTrue();
     expect(component.cy?.nodes().length).toBe(3);
     expect(component.cy?.edges().length).toBe(2);
+  });
+
+  it("shows loading until the library resolves, then the error state with Retry when the import fails", async () => {
+    const pending = new Subject<GraphResponse>();
+    const { fixture, component } = setup(pending.asObservable());
+    component.loadCytoscape = () => Promise.reject(new Error("chunk load failed"));
+    fixture.detectChanges();
+    await component.cyLoad;
+    fixture.detectChanges();
+
+    expect(component.cyReady()).toBeFalse();
+    expect(component.error()).toBe("Failed to load the graph library");
+    const alert: HTMLElement = fixture.nativeElement.querySelector('[role="alert"]');
+    expect(alert.textContent).toContain("Failed to load the graph library");
+
+    // Retry loads the library again and creates cy
+    component.loadCytoscape = () => import("cytoscape").then((m: any) => m.default ?? m);
+    component.retry();
+    await component.cyLoad;
+    fixture.detectChanges();
+    expect(component.cyReady()).toBeTrue();
   });
 });

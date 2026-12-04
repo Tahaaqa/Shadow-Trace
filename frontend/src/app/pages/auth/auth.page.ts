@@ -4,6 +4,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { AuthService } from '../../core/auth/auth.service';
+import { homeForRole } from '../../core/auth/role.guard';
 
 @Component({
   selector: 'app-auth-page',
@@ -83,9 +84,9 @@ export class AuthPage {
 
     if (this.mode === 'login') {
       this.auth.login(email, password).subscribe({
-        next: () => {
+        next: (user) => {
           this.loading = false;
-          void this.router.navigate(['/investigation']);
+          void this.router.navigate([homeForRole(user?.role)]);
         },
         error: () => {
           this.loading = false;
@@ -98,9 +99,9 @@ export class AuthPage {
     this.auth.register(email, password).subscribe({
       next: () => {
         this.auth.login(email, password).subscribe({
-          next: () => {
+          next: (user) => {
             this.loading = false;
-            void this.router.navigate(['/investigation']);
+            void this.router.navigate([homeForRole(user?.role)]);
           },
           error: () => {
             this.loading = false;

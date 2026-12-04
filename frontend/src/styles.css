@@ -14,3 +14,12 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.5rem; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 @media (max-width: 700px) { th, td { font-size: 0.9rem; } }
+
+/* Print / save as PDF: hide the header, buttons and navigation; keep the disclaimer. */
+@media print {
+  app-header, nav, button, .no-print { display: none !important; }
+  .disclaimer { display: block !important; }
+  body { background: #fff; }
+  .card { border: none; page-break-inside: avoid; }
+  a[href]::after { content: ""; }
+}

@@ -15,7 +15,9 @@ import {
 } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, RouterLink } from "@angular/router";
-import cytoscape, { Core, ElementDefinition } from "cytoscape";
+import type { Core, ElementDefinition } from "cytoscape";
+
+type CytoscapeFactory = typeof import("cytoscape");
 import { Subscription } from "rxjs";
 import { GraphService } from "../../core/graph/graph.service";
 import { EntityDetail, GraphEdge, GraphNode } from "../../core/graph/graph.model";
@@ -42,7 +44,11 @@ interface EntityPanelView {
           <h1>Investigation graph</h1>
           <p class="muted">Click a node to inspect evidence. Use Expand to load neighbors one hop at a time.</p>
         </div>
-        <a routerLink="/investigation">Back to investigations</a>
+        <div class="actions">
+          <a [routerLink]="['/timeline', investigationIdParam()]" [hidden]="!investigationIdParam()">Timeline</a>
+          <a [routerLink]="['/report', investigationIdParam()]" [hidden]="!investigationIdParam()">Report</a>
+          <a routerLink="/investigation">Back to investigations</a>
+        </div>
       </div>
 
       <div class="layout">
@@ -83,12 +89,12 @@ interface EntityPanelView {
               [attr.data-edge-count]="edges().length"
             ></div>
 
-            <div class="overlay" [hidden]="!loading()">
+            <div class="overlay" [hidden]="!(loading() || (!cyReady() && !error()))" role="status" aria-live="polite">
               <div class="overlay-card muted">Loading graph...</div>
             </div>
             <div class="overlay" [hidden]="!error()">
               <div class="overlay-card error-block">
-                <p class="error">{{ error() }}</p>
+                <p class="error" role="alert">{{ error() }}</p>
                 <div class="actions">
                   <button type="button" (click)="retry()">Retry</button>
                   <a [hidden]="!notFound()" routerLink="/investigation">Back to investigations</a>
@@ -219,6 +225,7 @@ export class GraphPage implements AfterViewInit, OnDestroy {
   private readonly layoutVersion = signal(0);
   private lastLayoutVersion = 0;
   readonly cyReady = signal(false);
+  readonly investigationIdParam = signal("");
 
   readonly loading = signal(true);
   readonly error = signal("");
@@ -265,11 +272,43 @@ export class GraphPage implements AfterViewInit, OnDestroy {
         return;
       }
       this.investigationId = id;
+      this.investigationIdParam.set(id);
       this.loadInitialGraph();
     });
   }
 
+  /** Lazy loader for the Cytoscape library; replaceable in tests. */
+  loadCytoscape: () => Promise<CytoscapeFactory> = () =>
+    import("cytoscape").then((m) => ((m as any).default ?? m) as CytoscapeFactory);
+  /** Settles when the current library load attempt has finished (success or failure). */
+  cyLoad: Promise<void> = Promise.resolve();
+  private destroyed = false;
+  readonly libError = signal(false);
+
   ngAfterViewInit(): void {
+    this.initCytoscape();
+  }
+
+  private initCytoscape(): void {
+    if (this.cy || this.destroyed) return;
+    this.libError.set(false);
+    this.cyLoad = this.loadCytoscape().then(
+      (factory) => {
+        if (this.destroyed || this.cy) return;
+        this.createCy(factory);
+      },
+      () => {
+        if (this.destroyed) return;
+        this.ngZone.run(() => {
+          this.libError.set(true);
+          this.loading.set(false);
+          this.error.set("Failed to load the graph library");
+        });
+      }
+    );
+  }
+
+  private createCy(cytoscape: CytoscapeFactory): void {
     this.ngZone.runOutsideAngular(() => {
       this.cy = cytoscape({
         container: this.cyContainer().nativeElement,
@@ -296,7 +335,7 @@ export class GraphPage implements AfterViewInit, OnDestroy {
       });
     });
 
-    this.cyReady.set(true);
+    this.ngZone.run(() => this.cyReady.set(true));
 
     this.resizeObserver = new ResizeObserver(() => this.resizeCy());
     this.resizeObserver.observe(this.cyContainer().nativeElement);
@@ -304,6 +343,7 @@ export class GraphPage implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.entitySub?.unsubscribe();
     window.removeEventListener("resize", this.resizeCy);
     this.resizeObserver?.disconnect();
@@ -311,6 +351,7 @@ export class GraphPage implements AfterViewInit, OnDestroy {
   }
 
   retry(): void {
+    if (!this.cy) this.initCytoscape();
     this.loadInitialGraph();
   }
 
@@ -565,7 +606,7 @@ export class GraphPage implements AfterViewInit, OnDestroy {
       {
         selector: "edge",
         style: {
-          width: 2,
+          width: "data(width)",
           "line-color": "#94a3b8",
           "target-arrow-color": "#94a3b8",
           "target-arrow-shape": "triangle",

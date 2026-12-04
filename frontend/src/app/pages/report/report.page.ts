@@ -1,8 +1,435 @@
-import { Component } from '@angular/core';
+import { Component, DestroyRef, Injector, afterNextRender, inject, signal } from '@angular/core';
+import { CommonModule, DOCUMENT } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subscription } from 'rxjs';
+import { ReportService } from '../../core/report/report.service';
+import { InvestigationReport, ReportFinding } from '../../core/report/report.models';
+import {
+  Arc,
+  RelatedFinding,
+  bandView,
+  clampScore,
+  deltaView,
+  findingAnchorId,
+  priorityView,
+  relatedFindings,
+  scoreToArc,
+  uniqueRecommendations,
+  validDate,
+} from '../../core/report/report.utils';
+import { safeExternalUrl } from '../../core/graph/graph.utils';
+import { finiteOrNull, formatNumber, isObjectId, truncate } from '../../core/text.utils';
+
+interface ComponentRow {
+  domId: string;
+  label: string;
+  weight: string;
+  value: string;
+  weighted: string;
+  barPct: number;
+  contributions: Array<{ label: string; points: string }>;
+}
+
+interface FindingRow {
+  key: string;
+  anchorId: string | null;
+  category: string;
+  severity: string;
+  title: string;
+  source: string;
+  confidence: string;
+  date: string | null;
+  url: string | null;
+}
+
+interface RecView {
+  key: string;
+  priority: { icon: string; text: string };
+  title: string;
+  description: string;
+  affected: string;
+  related: RelatedFinding[];
+}
+
+interface ReportView {
+  disclaimer: string;
+  synthetic: boolean;
+  generatedAt: string | null;
+  modelVersion: string;
+  score: {
+    value: string;
+    arc: Arc;
+    band: { icon: string; text: string };
+    bandClass: string;
+    confidenceLevel: string;
+    confidencePct: string;
+    sources: string;
+    limitedEvidence: boolean;
+  };
+  components: ComponentRow[];
+  previous: { value: string; band: string; at: string | null } | null;
+  delta: { arrow: string; text: string; label: string };
+  history: Array<{ at: string | null; from: string; to: string }>;
+  findings: FindingRow[];
+  recommendations: RecView[];
+  truncated: boolean;
+}
+
+const DEFAULT_DISCLAIMER = 'Estimated, probabilistic exposure for educational use. Findings are not facts about a real person.';
+const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const text = (v: unknown, max: number, fallback = ''): string => {
+  const t = truncate(typeof v === 'string' ? v.trim() : '', max);
+  return t || fallback;
+};
+const pct = (v: unknown): string => {
+  const n = finiteOrNull(v);
+  return n === null ? 'n/a' : `${Math.round(n * 100)}%`;
+};
+
+/** Sanitises the API response into display strings; never throws on odd values. */
+export const toReportView = (r: InvestigationReport): ReportView => {
+  const score = r?.score ?? ({} as InvestigationReport['score']);
+  const confidence = score?.confidence ?? ({} as InvestigationReport['score']['confidence']);
+  const findings = arr<ReportFinding>(r?.findings);
+  const band = bandView(score?.band);
+  const scoreValue = finiteOrNull(score?.value);
+
+  return {
+    disclaimer: text(r?.disclaimer, 500, DEFAULT_DISCLAIMER),
+    synthetic: r?.mode === 'synthetic',
+    generatedAt: validDate(r?.generatedAt),
+    modelVersion: text(r?.modelVersion, 40, 'n/a'),
+    score: {
+      value: scoreValue === null ? 'n/a' : formatNumber(clampScore(scoreValue)),
+      arc: scoreToArc(scoreValue ?? 0),
+      band,
+      bandClass: band.text.toLowerCase(),
+      confidenceLevel: ['low', 'medium', 'high'].includes(confidence?.level as string) ? (confidence.level as string) : 'n/a',
+      confidencePct: pct(confidence?.value),
+      sources: formatNumber(confidence?.independentSources),
+      limitedEvidence: confidence?.limitedEvidence === true,
+    },
+    components: arr<InvestigationReport['score']['components'][number]>(score?.components).map((c, i) => ({
+      domId: `component-${i}`,
+      label: text(c?.label, 60, 'Component'),
+      weight: pct(c?.weight),
+      value: formatNumber(c?.value, 1),
+      weighted: formatNumber(c?.weighted, 1),
+      barPct: clampScore(c?.value),
+      contributions: arr<{ label: unknown; points: unknown }>(c?.contributions).map((ct) => ({
+        label: text(ct?.label, 120, 'Item'),
+        points: formatNumber(ct?.points, 2),
+      })),
+    })),
+    previous: r?.previous
+      ? { value: formatNumber(r.previous.value), band: bandView(r.previous.band).text, at: validDate(r.previous.at) }
+      : null,
+    delta: deltaView(r?.delta),
+    history: arr<{ at: unknown; from: unknown; to: unknown }>(r?.history)
+      .slice(0, 10)
+      .map((h) => ({ at: validDate(h?.at), from: formatNumber(h?.from), to: formatNumber(h?.to) })),
+    findings: findings.map((f, i) => ({
+      key: typeof f?.id === 'string' ? f.id : `row-${i}`,
+      anchorId: findingAnchorId(f?.id),
+      category: text(f?.category, 40, 'n/a'),
+      severity: text(f?.severity, 20, 'n/a'),
+      title: text(f?.title, 160, 'Untitled finding'),
+      source: text(f?.source, 60, 'n/a'),
+      confidence: pct(f?.confidence),
+      date: validDate(f?.discoveredAt),
+      url: typeof f?.sourceUrl === 'string' ? safeExternalUrl(f.sourceUrl) : null,
+    })),
+    recommendations: uniqueRecommendations(r?.recommendations).map((rec, i) => {
+      const affected = finiteOrNull(rec.affectedCount);
+      return {
+        key: typeof rec.id === 'string' && rec.id ? rec.id : `rec-${i}`,
+        priority: priorityView(rec.priority),
+        title: text(rec.title, 120),
+        description: text(rec.description, 600),
+        affected: affected === null ? 'n/a' : String(Math.max(0, Math.round(affected))),
+        related: relatedFindings(rec, findings),
+      };
+    }),
+    truncated: r?.truncated === true,
+  };
+};
 
 @Component({
   selector: 'app-report-page',
   standalone: true,
-  template: `<h1>Report</h1>`,
+  imports: [CommonModule, RouterLink],
+  template: `
+    <section class="card">
+      <div class="topbar">
+        <h1>Exposure report</h1>
+        <nav class="actions no-print" aria-label="Investigation pages" *ngIf="validId()">
+          <a [routerLink]="['/graph', id()]">Graph</a>
+          <a [routerLink]="['/timeline', id()]">Timeline</a>
+          <a routerLink="/investigation">Back to investigations</a>
+          <button type="button" (click)="print()" [disabled]="!view()">Print / save as PDF</button>
+        </nav>
+      </div>
+      <p class="muted" role="status" aria-live="polite" *ngIf="loading()">Loading report...</p>
+      <p class="error" role="alert" *ngIf="notFound()">Investigation not found. <a routerLink="/investigation">Back to investigations</a></p>
+      <div *ngIf="error()">
+        <p class="error" role="alert">{{ error() }}</p>
+        <button type="button" (click)="load()">Retry</button>
+      </div>
+    </section>
+
+    <ng-container *ngIf="view() as v">
+      <section class="disclaimer" role="note" aria-label="Disclaimer">
+        <span class="synthetic" *ngIf="v.synthetic">Synthetic data</span>
+        <p>{{ v.disclaimer }}</p>
+      </section>
+
+      <section class="card" aria-labelledby="score-title">
+        <h2 id="score-title">Exposure score</h2>
+        <div class="score">
+          <svg viewBox="0 0 200 112" class="gauge" role="img" [attr.aria-label]="'Exposure score ' + v.score.value + ' out of 100, band ' + v.score.band.text">
+            <path [attr.d]="track" fill="none" stroke="#e5e7eb" stroke-width="16" stroke-linecap="round" />
+            <path *ngIf="v.score.arc.value > 0" [attr.d]="v.score.arc.path" fill="none" class="arc" [ngClass]="'arc-' + v.score.bandClass" stroke-width="16" stroke-linecap="round" />
+            <text x="100" y="92" text-anchor="middle" class="gauge-num">{{ v.score.value }}</text>
+            <text x="20" y="110" text-anchor="middle" class="gauge-tick">0</text>
+            <text x="180" y="110" text-anchor="middle" class="gauge-tick">100</text>
+          </svg>
+          <dl class="facts">
+            <dt>Score</dt><dd><strong class="score-num">{{ v.score.value }}</strong> / 100</dd>
+            <dt>Band</dt><dd class="band"><span aria-hidden="true">{{ v.score.band.icon }}</span> {{ v.score.band.text }}</dd>
+            <dt>Confidence</dt><dd>{{ v.score.confidenceLevel }} ({{ v.score.confidencePct }}, {{ v.score.sources }} independent source(s))</dd>
+            <dt>Generated</dt><dd>{{ v.generatedAt ? (v.generatedAt | date: 'medium') : 'n/a' }} · model {{ v.modelVersion }}</dd>
+          </dl>
+        </div>
+        <p class="warning limited-evidence" role="note" *ngIf="v.score.limitedEvidence">
+          <span aria-hidden="true">⚠</span> Based on fewer than two independent sources
+        </p>
+        <p class="notice" *ngIf="v.truncated">The data was truncated by the API; the report covers only part of it.</p>
+      </section>
+
+      <section class="card" aria-labelledby="components-title">
+        <h2 id="components-title">Score components</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Component</th><th>Weight</th><th>Value (0–100)</th><th>Weighted points</th><th class="bar-col">Level</th></tr>
+            </thead>
+            <tbody>
+              <ng-container *ngFor="let c of v.components">
+                <tr>
+                  <td>
+                    <button type="button" class="expand" (click)="toggle(c.domId)" [attr.aria-expanded]="isExpanded(c.domId)" [attr.aria-controls]="c.domId">
+                      <span aria-hidden="true">{{ isExpanded(c.domId) ? '▾' : '▸' }}</span> {{ c.label }}
+                    </button>
+                  </td>
+                  <td>{{ c.weight }}</td>
+                  <td>{{ c.value }}</td>
+                  <td>{{ c.weighted }}</td>
+                  <td class="bar-col">
+                    <div class="bar" aria-hidden="true"><div class="bar-fill" [style.width.%]="c.barPct"></div></div>
+                  </td>
+                </tr>
+                <tr [id]="c.domId" [hidden]="!isExpanded(c.domId)" class="contrib-row">
+                  <td colspan="5">
+                    <p class="muted" *ngIf="c.contributions.length === 0">No contributions.</p>
+                    <ul *ngIf="c.contributions.length > 0">
+                      <li *ngFor="let ct of c.contributions">{{ ct.label }}: {{ ct.points }} points</li>
+                    </ul>
+                  </td>
+                </tr>
+              </ng-container>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="change-title">
+        <h2 id="change-title">Change</h2>
+        <p>
+          Previous score:
+          <strong>{{ v.previous ? v.previous.value : 'n/a' }}</strong>
+          <span *ngIf="v.previous"> ({{ v.previous.band }}<ng-container *ngIf="v.previous.at">, {{ v.previous.at | date: 'medium' }}</ng-container>)</span>
+        </p>
+        <p class="delta">
+          Change: <span aria-hidden="true">{{ v.delta.arrow }}</span> <strong>{{ v.delta.text }}</strong> <span class="muted">({{ v.delta.label }})</span>
+        </p>
+        <h3>Score history (last 10)</h3>
+        <p class="muted" *ngIf="v.history.length === 0">No history yet.</p>
+        <ol class="history" *ngIf="v.history.length > 0">
+          <li *ngFor="let h of v.history">
+            {{ h.at ? (h.at | date: 'medium') : 'n/a' }}: {{ h.from }} → {{ h.to }}
+          </li>
+        </ol>
+      </section>
+
+      <section class="card" aria-labelledby="recs-title">
+        <h2 id="recs-title">Recommendations</h2>
+        <p class="muted" *ngIf="v.recommendations.length === 0">No recommendations.</p>
+        <ul class="recs">
+          <li *ngFor="let r of v.recommendations; trackBy: trackKey" class="rec">
+            <div class="rec-head">
+              <span class="priority" [ngClass]="'priority-' + r.priority.text.split(' ')[0].toLowerCase()"><span aria-hidden="true">{{ r.priority.icon }}</span> {{ r.priority.text }}</span>
+              <h3 class="rec-title">{{ r.title }}</h3>
+            </div>
+            <p>{{ r.description }}</p>
+            <p class="muted">Affects {{ r.affected }} item(s)</p>
+            <ul class="related" *ngIf="r.related.length > 0" aria-label="Related findings">
+              <li *ngFor="let rf of r.related">
+                <a *ngIf="rf.anchor; else plain" [routerLink]="['/report', id()]" [fragment]="rf.anchor">{{ rf.title }}</a>
+                <ng-template #plain><span class="muted">{{ rf.title }}</span></ng-template>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </section>
+
+      <section class="card" aria-labelledby="findings-title">
+        <div class="topbar">
+          <h2 id="findings-title">Findings</h2>
+          <a class="no-print" [routerLink]="['/graph', id()]">View these findings in the graph</a>
+        </div>
+        <p class="muted" *ngIf="v.findings.length === 0">No findings.</p>
+        <div class="table-wrap" *ngIf="v.findings.length > 0">
+          <table>
+            <thead>
+              <tr><th>Category</th><th>Severity</th><th>Title</th><th>Source</th><th>Confidence</th><th>Date</th><th>Link</th></tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let f of v.findings; trackBy: trackKey" [attr.id]="f.anchorId" class="finding-row">
+                <td>{{ f.category }}</td>
+                <td>{{ f.severity }}</td>
+                <td>{{ f.title }}</td>
+                <td>{{ f.source }}</td>
+                <td>{{ f.confidence }}</td>
+                <td>{{ f.date ? (f.date | date: 'mediumDate') : 'n/a' }}</td>
+                <td>
+                  <a *ngIf="f.url" class="source-link" [href]="f.url" target="_blank" rel="noopener noreferrer">Source</a>
+                  <span *ngIf="!f.url" class="muted">no link</span>
+                  <a class="no-print graph-link" [routerLink]="['/graph', id()]">Graph</a>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </ng-container>
+  `,
+  styles: [
+    `
+      .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; }
+      h1, h2 { margin:0.25rem 0; }
+      .disclaimer { border:2px solid #b45309; background:#fffbeb; border-radius:8px; padding:0.75rem 1rem; margin-bottom:1rem; }
+      .disclaimer p { margin:0.25rem 0 0; }
+      .synthetic { display:inline-block; border:1px solid #1d4ed8; color:#1d4ed8; border-radius:999px; padding:0.05rem 0.6rem; font-size:0.85rem; font-weight:700; }
+      .score { display:flex; gap:1.5rem; align-items:center; flex-wrap:wrap; }
+      .gauge { width:240px; max-width:100%; }
+      .gauge-num { font-size:28px; font-weight:700; fill:#111827; }
+      .gauge-tick { font-size:9px; fill:#6b7280; }
+      .arc { stroke:#475569; }
+      .arc-low { stroke:#15803d; } .arc-moderate { stroke:#ca8a04; } .arc-high { stroke:#ea580c; } .arc-critical { stroke:#b91c1c; }
+      .facts { display:grid; grid-template-columns:auto 1fr; gap:0.25rem 0.75rem; margin:0; }
+      .facts dt { font-weight:700; }
+      .facts dd { margin:0; }
+      .warning { border:1px solid #b45309; background:#fff7ed; padding:0.5rem 0.75rem; border-radius:4px; }
+      .notice { background:#f1f5f9; padding:0.4rem 0.6rem; border-radius:4px; }
+      .table-wrap { overflow-x:auto; }
+      .expand { border:none; background:none; padding:0; text-align:left; font-weight:600; }
+      .bar-col { width:30%; }
+      .bar { background:#e5e7eb; height:0.6rem; border-radius:999px; overflow:hidden; min-width:80px; }
+      .bar-fill { background:#334155; height:100%; }
+      .contrib-row td { background:#f8fafc; }
+      .recs { list-style:none; padding:0; margin:0; display:grid; gap:0.75rem; }
+      .rec { border:1px solid #e5e7eb; border-radius:6px; padding:0.6rem 0.8rem; }
+      .rec-head { display:flex; gap:0.75rem; align-items:baseline; flex-wrap:wrap; }
+      .rec-title { margin:0; font-size:1.05rem; }
+      .priority { font-weight:700; font-size:0.9rem; }
+      .related { margin:0.25rem 0 0; }
+      .finding-row td { overflow-wrap:anywhere; }
+      .finding-row a + a { margin-left:0.5rem; }
+      .finding-row:target { outline:2px solid #2563eb; }
+    `,
+  ],
 })
-export class ReportPage {}
+export class ReportPage {
+  private readonly route = inject(ActivatedRoute);
+  private readonly reports = inject(ReportService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+
+  readonly track = scoreToArc(100).path;
+  readonly id = signal('');
+  readonly validId = signal(false);
+  readonly loading = signal(false);
+  readonly error = signal('');
+  readonly notFound = signal(false);
+  readonly view = signal<ReportView | null>(null);
+  readonly expanded = signal<ReadonlySet<string>>(new Set());
+  private sub?: Subscription;
+
+  constructor() {
+    this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const id = params.get('id') ?? '';
+      this.id.set(id);
+      this.view.set(null);
+      this.expanded.set(new Set());
+      if (!isObjectId(id)) {
+        this.validId.set(false);
+        this.notFound.set(true);
+        return;
+      }
+      this.validId.set(true);
+      this.notFound.set(false);
+      this.load();
+    });
+    this.destroyRef.onDestroy(() => this.sub?.unsubscribe());
+  }
+
+  trackKey = (_: number, x: { key: string }) => x.key;
+
+  isExpanded(id: string): boolean {
+    return this.expanded().has(id);
+  }
+
+  toggle(id: string): void {
+    const next = new Set(this.expanded());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.expanded.set(next);
+  }
+
+  print(): void {
+    this.document.defaultView?.print();
+  }
+
+  /** A deep link (e.g. from the timeline) arrives before the rows exist; scroll once they are rendered. */
+  private scrollToFragment(): void {
+    const frag = this.route.snapshot.fragment;
+    if (!frag || !/^finding-[0-9a-fA-F]{24}$/.test(frag)) return;
+    afterNextRender(() => this.document.getElementById(frag)?.scrollIntoView(), { injector: this.injector });
+  }
+
+  load(): void {
+    if (!this.validId()) return;
+    this.sub?.unsubscribe();
+    this.loading.set(true);
+    this.error.set('');
+    this.sub = this.reports.getReport(this.id()).subscribe({
+      next: (report) => {
+        this.view.set(toReportView(report));
+        this.loading.set(false);
+        this.scrollToFragment();
+      },
+      error: (err: unknown) => {
+        this.loading.set(false);
+        this.view.set(null);
+        if (err instanceof HttpErrorResponse && err.status === 404) {
+          this.notFound.set(true);
+          return;
+        }
+        this.error.set('Failed to load the report');
+      },
+    });
+  }
+}

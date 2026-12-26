@@ -220,9 +220,9 @@ const totalPages = (total: unknown, limit: unknown): number => {
   styles: [
     `
       h1, h2 { margin:0.25rem 0 0.75rem; }
-      .tabs { display:flex; gap:0.25rem; border-bottom:1px solid #e5e7eb; }
-      .tabs [role="tab"] { border:1px solid #cbd5e1; border-bottom:none; border-radius:4px 4px 0 0; }
-      .tabs [role="tab"].active { font-weight:700; border-color:#334155; border-bottom:3px solid #334155; }
+      .tabs { display:flex; gap:0.25rem; border-bottom:1px solid var(--border); }
+      .tabs [role="tab"] { border:1px solid var(--border); border-bottom:none; border-radius:4px 4px 0 0; }
+      .tabs [role="tab"].active { font-weight:700; border-color:var(--primary); border-bottom:3px solid var(--primary); color:var(--primary); }
       .table-wrap { overflow-x:auto; }
       .role-select { width:auto; }
       .small { font-size:0.85rem; display:block; }
@@ -231,9 +231,9 @@ const totalPages = (total: unknown, limit: unknown): number => {
       .filter { display:inline-grid; gap:0.25rem; margin-bottom:0.75rem; font-weight:600; }
       .meta { margin:0; padding-left:1rem; font-size:0.85rem; overflow-wrap:anywhere; }
       .sources { list-style:none; padding:0; display:grid; gap:0.5rem; }
-      .source { display:flex; justify-content:space-between; gap:1rem; border:1px solid #e5e7eb; border-radius:6px; padding:0.5rem 0.75rem; max-width:32rem; }
+      .source { display:flex; justify-content:space-between; gap:1rem; border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.75rem; max-width:32rem; }
       .source-name { font-weight:600; }
-      .note { background:#f1f5f9; padding:0.4rem 0.6rem; border-radius:4px; }
+      .note { background:var(--surface-2); border:1px solid var(--border); padding:0.4rem 0.6rem; border-radius:4px; }
       .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
     `,
   ],

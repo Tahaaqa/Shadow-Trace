@@ -1,13 +1,5 @@
-﻿import { Edge, Entity, Event, Finding, Investigation, Scan, User } from "../src/models";
-import { seedAll } from "../src/scripts/seed";
-
-const assertNoOrphans = async (investigationId: string) => {
-  expect(await Entity.countDocuments({ investigationId })).toBe(0);
-  expect(await Edge.countDocuments({ investigationId })).toBe(0);
-  expect(await Finding.countDocuments({ investigationId })).toBe(0);
-  expect(await Event.countDocuments({ investigationId })).toBe(0);
-  expect(await Scan.countDocuments({ investigationId })).toBe(0);
-};
+import { Edge, Entity, Event, Finding, Investigation, Scan, User } from "../src/models";
+import { DEMO_INPUT, DEMO_LABEL, seedAll } from "../src/scripts/seed";
 
 describe("seed", () => {
   const prev = { admin: process.env.SEED_ADMIN_PASSWORD, inv: process.env.SEED_INVESTIGATOR_PASSWORD };
@@ -22,36 +14,30 @@ describe("seed", () => {
     process.env.SEED_INVESTIGATOR_PASSWORD = prev.inv;
   });
 
-  test("seed is idempotent and leaves no orphans, even after investigator recreation", async () => {
+  test("creates only the admin and investigator accounts, no investigation or demo data, idempotently", async () => {
     await seedAll();
     await seedAll();
 
-    let demos = await Investigation.find({ label: "Synthetic demo", inputValue: "synthetic.user@example.com" });
-    expect(demos).toHaveLength(1);
-
-    await User.deleteOne({ email: "investigator@shadowtrace.test" });
-    await seedAll();
-
-    demos = await Investigation.find({ label: "Synthetic demo", inputValue: "synthetic.user@example.com" });
-    expect(demos).toHaveLength(1);
-
-    const demoId = demos[0]._id.toString();
-    expect(await Entity.countDocuments({ investigationId: demoId })).toBeGreaterThan(0);
-    expect(await Edge.countDocuments({ investigationId: demoId })).toBeGreaterThan(0);
-    expect(await Finding.countDocuments({ investigationId: demoId })).toBeGreaterThan(0);
-    expect(await Event.countDocuments({ investigationId: demoId })).toBeGreaterThan(0);
-
-    const allInvestigations = await Investigation.find({ label: "Synthetic demo", inputValue: "synthetic.user@example.com" });
-    for (const inv of allInvestigations) {
-      if (inv._id.toString() !== demoId) {
-        await assertNoOrphans(inv._id.toString());
-      }
+    expect(await User.countDocuments({ email: "admin@shadowtrace.test", role: "admin" })).toBe(1);
+    expect(await User.countDocuments({ email: "investigator@shadowtrace.test", role: "investigator" })).toBe(1);
+    expect(await Investigation.countDocuments({})).toBe(0);
+    for (const m of [Entity, Edge, Finding, Event, Scan] as any[]) {
+      expect(await m.countDocuments({})).toBe(0);
     }
+  }, 30000);
 
-    expect(await Entity.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
-    expect(await Edge.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
-    expect(await Finding.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
-    expect(await Event.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
-    expect(await Scan.countDocuments({ investigationId: { $ne: demoId } })).toBe(0);
+  test("removes the demo investigation that older seeds created, with its data", async () => {
+    await seedAll();
+    const investigator = await User.findOne({ email: "investigator@shadowtrace.test" }).lean();
+    const now = new Date();
+    const demo = await Investigation.create({ ownerId: investigator!._id, label: DEMO_LABEL, inputType: "email", inputValue: DEMO_INPUT, status: "completed", createdAt: now, completedAt: now });
+    await Entity.create({ investigationId: demo._id, type: "email", value: DEMO_INPUT, normalizedValue: DEMO_INPUT, confidence: 1, metadata: {}, firstSeenAt: now, lastSeenAt: now });
+    await Event.create({ investigationId: demo._id, type: "SCAN_STARTED", payload: {}, createdAt: now });
+
+    await seedAll();
+
+    expect(await Investigation.countDocuments({})).toBe(0);
+    expect(await Entity.countDocuments({ investigationId: demo._id })).toBe(0);
+    expect(await Event.countDocuments({ investigationId: demo._id })).toBe(0);
   }, 30000);
 });

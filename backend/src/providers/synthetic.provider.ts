@@ -33,13 +33,14 @@ const pick = (hex: string, offset: number, count: number): number => parseInt(he
 
 export class SyntheticProvider implements ScanProvider {
   name = "synthetic";
+  findingSource = "synthetic-scan";
 
   supports(_inputType: "email" | "username" | "domain"): boolean {
     return true;
   }
 
   async run(ctx: ProviderContext): Promise<ProviderResult> {
-    if (env.scanProvider !== "synthetic") {
+    if (!env.scanProviders.includes("synthetic")) {
       throw new Error("provider not available");
     }
 

@@ -5,7 +5,7 @@ import { VirtualTimeScheduler } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ScanState } from './scan.models';
 import { POLL_SCHEDULER } from './scan.poller';
-import { ScanService, scanFailedMessage } from './scan.service';
+import { SCAN_POLL_INTERVAL_MS, ScanService, scanFailedMessage } from './scan.service';
 
 describe('ScanService.runAndWatch', () => {
   const INV = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -38,9 +38,9 @@ describe('ScanService.runAndWatch', () => {
     const states: ScanState[] = [];
     service.runAndWatch(INV).subscribe((s) => states.push(s));
     http.expectOne({ method: 'POST', url: `${environment.apiUrl}/investigations/${INV}/scan` }).flush({ scanId: SCAN, status: 'running' }, { status: 202, statusText: 'Accepted' });
-    advance(1500);
+    advance(SCAN_POLL_INTERVAL_MS);
     http.expectOne(`${environment.apiUrl}/scans/${SCAN}`).flush(scanBody('running'));
-    advance(1500);
+    advance(SCAN_POLL_INTERVAL_MS);
     http.expectOne(`${environment.apiUrl}/scans/${SCAN}`).flush(scanBody('completed'));
     expect(states.map((s) => s.phase)).toEqual(['starting', 'running', 'running', 'completed']);
   });
@@ -50,7 +50,7 @@ describe('ScanService.runAndWatch', () => {
     service.runAndWatch(INV).subscribe((s) => states.push(s));
     http.expectOne(`${environment.apiUrl}/investigations/${INV}/scan`).flush({ message: 'Scan already running', scanId: SCAN }, { status: 409, statusText: 'Conflict' });
     expect(states[states.length - 1]).toEqual({ phase: 'running', scanId: SCAN });
-    advance(1500);
+    advance(SCAN_POLL_INTERVAL_MS);
     http.expectOne(`${environment.apiUrl}/scans/${SCAN}`).flush(scanBody('failed', 'Scan timed out'));
     expect(states[states.length - 1]).toEqual({ phase: 'failed', scanId: SCAN, message: 'Scan failed: Scan timed out' });
   });
@@ -95,7 +95,7 @@ describe('ScanService.runAndWatch', () => {
   it('unsubscribing stops polling and cancels the request', () => {
     const sub = service.runAndWatch(INV).subscribe();
     http.expectOne(`${environment.apiUrl}/investigations/${INV}/scan`).flush({ scanId: SCAN, status: 'running' });
-    advance(1500);
+    advance(SCAN_POLL_INTERVAL_MS);
     const req = http.expectOne(`${environment.apiUrl}/scans/${SCAN}`);
     sub.unsubscribe();
     expect(req.cancelled).toBeTrue();

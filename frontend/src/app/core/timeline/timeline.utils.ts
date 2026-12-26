@@ -23,6 +23,12 @@ const scanNumberDetail = (p: Payload): string => {
   return n !== null && n > 0 ? `Scan #${n}` : '';
 };
 
+const PROVIDER_NAMES: Record<string, string> = { spiderfoot: 'SpiderFoot', xposedornot: 'XposedOrNot', maigret: 'Maigret', synthetic: 'Synthetic' };
+const providerLabel = (p: Payload): string => {
+  const v = p['provider'];
+  return typeof v === 'string' && PROVIDER_NAMES[v] ? PROVIDER_NAMES[v] : 'unknown source';
+};
+
 const BANDS = ['Low', 'Moderate', 'High', 'Critical'];
 const band = (p: Payload, key: string): string => {
   const v = p[key];
@@ -78,6 +84,14 @@ export const describeEvent = (event: unknown): EventDescription => {
         const detail = `Score ${formatNumber(from)} → ${formatNumber(to)}${bandTo ? ` (${bandTo})` : ''}`;
         return describe('◆', 'Score changed', detail);
       }
+      case 'PROVIDER_COMPLETED': {
+        const n = positiveInt(p, 'findings');
+        return describe('✓', `Source checked: ${providerLabel(p)}`, n === null ? '' : `${n} finding(s)`);
+      }
+      case 'PROVIDER_FAILED':
+        return describe('✕', `Source failed: ${providerLabel(p)}`, str(p, 'reason'));
+      case 'PROVIDER_SKIPPED':
+        return describe('–', `Source skipped: ${providerLabel(p)}`, str(p, 'reason'));
       case 'RECOMMENDATION_GENERATED': {
         const n = positiveInt(p, 'count');
         return describe('☰', 'Recommendations updated', n === null ? '' : `${n} recommendation(s)`);

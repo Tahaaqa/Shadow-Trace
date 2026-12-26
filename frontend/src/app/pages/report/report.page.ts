@@ -8,11 +8,17 @@ import { ReportService } from '../../core/report/report.service';
 import { InvestigationReport, ReportFinding } from '../../core/report/report.models';
 import {
   Arc,
+  CoverageChip,
+  NO_BREACH_NOTE,
   RelatedFinding,
   bandView,
+  coverageView,
   clampScore,
   deltaView,
   findingAnchorId,
+  gaugeNeedle,
+  sparkline,
+  Sparkline,
   priorityView,
   relatedFindings,
   scoreToArc,
@@ -61,6 +67,7 @@ interface ReportView {
   score: {
     value: string;
     arc: Arc;
+    needle: { x: number; y: number };
     band: { icon: string; text: string };
     bandClass: string;
     confidenceLevel: string;
@@ -72,8 +79,11 @@ interface ReportView {
   previous: { value: string; band: string; at: string | null } | null;
   delta: { arrow: string; text: string; label: string };
   history: Array<{ at: string | null; from: string; to: string }>;
+  spark: Sparkline | null;
   findings: FindingRow[];
   recommendations: RecView[];
+  coverage: CoverageChip[];
+  noBreach: boolean;
   truncated: boolean;
 }
 
@@ -104,6 +114,7 @@ export const toReportView = (r: InvestigationReport): ReportView => {
     score: {
       value: scoreValue === null ? 'n/a' : formatNumber(clampScore(scoreValue)),
       arc: scoreToArc(scoreValue ?? 0),
+      needle: gaugeNeedle(scoreValue ?? 0),
       band,
       bandClass: band.text.toLowerCase(),
       confidenceLevel: ['low', 'medium', 'high'].includes(confidence?.level as string) ? (confidence.level as string) : 'n/a',
@@ -130,6 +141,8 @@ export const toReportView = (r: InvestigationReport): ReportView => {
     history: arr<{ at: unknown; from: unknown; to: unknown }>(r?.history)
       .slice(0, 10)
       .map((h) => ({ at: validDate(h?.at), from: formatNumber(h?.from), to: formatNumber(h?.to) })),
+    // API history is newest first; the sparkline reads oldest to newest
+    spark: sparkline(arr<{ to: unknown }>(r?.history).slice(0, 10).map((h) => h?.to).reverse()),
     findings: findings.map((f, i) => ({
       key: typeof f?.id === 'string' ? f.id : `row-${i}`,
       anchorId: findingAnchorId(f?.id),
@@ -152,6 +165,8 @@ export const toReportView = (r: InvestigationReport): ReportView => {
         related: relatedFindings(rec, findings),
       };
     }),
+    coverage: coverageView(r?.coverage),
+    noBreach: !findings.some((f) => f?.category === 'breach'),
     truncated: r?.truncated === true,
   };
 };
@@ -163,7 +178,7 @@ export const toReportView = (r: InvestigationReport): ReportView => {
   template: `
     <section class="card">
       <div class="topbar">
-        <h1>Exposure report</h1>
+        <div><span class="eyebrow">Evidence report</span><h1>Exposure report</h1></div>
         @if (validId()) {
           <nav class="actions no-print" aria-label="Investigation pages">
             <a [routerLink]="['/graph', id()]">Graph</a>
@@ -194,26 +209,38 @@ export const toReportView = (r: InvestigationReport): ReportView => {
     
     @if (view(); as v) {
       <section class="disclaimer" role="note" aria-label="Disclaimer">
+        <span class="stamp edu" aria-hidden="true">Educational use</span>
         @if (v.synthetic) {
           <span class="synthetic">Synthetic data</span>
         }
         <p>{{ v.disclaimer }}</p>
       </section>
-      <section class="card" aria-labelledby="score-title">
+      <section class="card pinned score-card" aria-labelledby="score-title">
+        <span class="stamp stamp-in big-stamp no-print" [ngClass]="'band-' + v.score.bandClass" aria-hidden="true">{{ v.score.band.text }} exposure</span>
         <h2 id="score-title">Exposure score</h2>
         <div class="score">
           <svg viewBox="0 0 200 112" class="gauge" role="img" [attr.aria-label]="'Exposure score ' + v.score.value + ' out of 100, band ' + v.score.band.text">
-            <path [attr.d]="track" fill="none" stroke="#e5e7eb" stroke-width="16" stroke-linecap="round" />
+            <defs>
+              <linearGradient id="gauge-grad" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="180" y2="0">
+                <stop offset="0%" class="g-low" />
+                <stop offset="45%" class="g-moderate" />
+                <stop offset="70%" class="g-high" />
+                <stop offset="100%" class="g-critical" />
+              </linearGradient>
+            </defs>
+            <path [attr.d]="track" fill="none" class="gauge-track" stroke-width="16" stroke-linecap="round" />
             @if (v.score.arc.value > 0) {
-              <path [attr.d]="v.score.arc.path" fill="none" class="arc" [ngClass]="'arc-' + v.score.bandClass" stroke-width="16" stroke-linecap="round" />
+              <path [attr.d]="v.score.arc.path" fill="none" class="arc" [ngClass]="'arc-' + v.score.bandClass" stroke="url(#gauge-grad)" stroke-width="16" stroke-linecap="round" />
             }
-            <text x="100" y="92" text-anchor="middle" class="gauge-num">{{ v.score.value }}</text>
+            <line class="needle" x1="100" y1="100" [attr.x2]="v.score.needle.x" [attr.y2]="v.score.needle.y" stroke-width="3" stroke-linecap="round" />
+            <circle class="needle-hub" cx="100" cy="100" r="5" />
+            <text x="100" y="80" text-anchor="middle" class="gauge-num">{{ v.score.value }}</text>
             <text x="20" y="110" text-anchor="middle" class="gauge-tick">0</text>
             <text x="180" y="110" text-anchor="middle" class="gauge-tick">100</text>
           </svg>
           <dl class="facts">
             <dt>Score</dt><dd><strong class="score-num">{{ v.score.value }}</strong> / 100</dd>
-            <dt>Band</dt><dd class="band"><span aria-hidden="true">{{ v.score.band.icon }}</span> {{ v.score.band.text }}</dd>
+            <dt>Band</dt><dd class="band"><span class="stamp" [ngClass]="'band-' + v.score.bandClass"><span aria-hidden="true">{{ v.score.band.icon }}</span> {{ v.score.band.text }}</span></dd>
             <dt>Confidence</dt><dd>{{ v.score.confidenceLevel }} ({{ v.score.confidencePct }}, {{ v.score.sources }} independent source(s))</dd>
             <dt>Generated</dt><dd>{{ v.generatedAt ? (v.generatedAt | date: 'medium') : 'n/a' }} · model {{ v.modelVersion }}</dd>
           </dl>
@@ -225,6 +252,23 @@ export const toReportView = (r: InvestigationReport): ReportView => {
         }
         @if (v.truncated) {
           <p class="notice">The data was truncated by the API; the report covers only part of it.</p>
+        }
+      </section>
+      <section class="card" aria-labelledby="coverage-title">
+        <h2 id="coverage-title">Sources checked</h2>
+        @if (v.coverage.length === 0) {
+          <p class="muted">No source information for the latest scan.</p>
+        } @else {
+          <ul class="chips" data-testid="coverage">
+            @for (c of v.coverage; track c.key) {
+              <li class="chip" [ngClass]="'chip-' + c.statusClass">
+                <span aria-hidden="true">{{ c.icon }}</span> {{ c.label }}: {{ c.status }}
+              </li>
+            }
+          </ul>
+        }
+        @if (v.noBreach) {
+          <p class="notice" role="note" data-testid="no-breach-note">{{ noBreachNote }}</p>
         }
       </section>
       <section class="card" aria-labelledby="components-title">
@@ -283,6 +327,12 @@ export const toReportView = (r: InvestigationReport): ReportView => {
           Change: <span aria-hidden="true">{{ v.delta.arrow }}</span> <strong>{{ v.delta.text }}</strong> <span class="muted">({{ v.delta.label }})</span>
         </p>
         <h3>Score history (last 10)</h3>
+        @if (v.spark; as sp) {
+          <svg class="spark" viewBox="0 0 160 40" role="img" [attr.aria-label]="'Score trend over the last ' + v.history.length + ' changes, from ' + sp.min + ' to ' + sp.max">
+            <polyline [attr.points]="sp.points" fill="none" class="spark-line" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+            <circle [attr.cx]="sp.last.x" [attr.cy]="sp.last.y" r="3" class="spark-dot" />
+          </svg>
+        }
         @if (v.history.length === 0) {
           <p class="muted">No history yet.</p>
         }
@@ -303,7 +353,7 @@ export const toReportView = (r: InvestigationReport): ReportView => {
         }
         <ul class="recs">
           @for (r of v.recommendations; track trackKey($index, r)) {
-            <li class="rec">
+            <li class="rec exhibit">
               <div class="rec-head">
                 <span class="priority" [ngClass]="'priority-' + r.priority.text.split(' ')[0].toLowerCase()"><span aria-hidden="true">{{ r.priority.icon }}</span> {{ r.priority.text }}</span>
                 <h3 class="rec-title">{{ r.title }}</h3>
@@ -345,7 +395,7 @@ export const toReportView = (r: InvestigationReport): ReportView => {
                 @for (f of v.findings; track trackKey($index, f)) {
                   <tr [attr.id]="f.anchorId" class="finding-row">
                     <td>{{ f.category }}</td>
-                    <td>{{ f.severity }}</td>
+                    <td><span class="stamp sev-{{ f.severity }}"><span aria-hidden="true">{{ sevIcon(f.severity) }}</span> {{ f.severity }}</span></td>
                     <td>{{ f.title }}</td>
                     <td>{{ f.source }}</td>
                     <td>{{ f.confidence }}</td>
@@ -371,37 +421,56 @@ export const toReportView = (r: InvestigationReport): ReportView => {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; }
-      h1, h2 { margin:0.25rem 0; }
-      .disclaimer { border:2px solid #b45309; background:#fffbeb; border-radius:8px; padding:0.75rem 1rem; margin-bottom:1rem; }
-      .disclaimer p { margin:0.25rem 0 0; }
-      .synthetic { display:inline-block; border:1px solid #1d4ed8; color:#1d4ed8; border-radius:999px; padding:0.05rem 0.6rem; font-size:0.85rem; font-weight:700; }
-      .score { display:flex; gap:1.5rem; align-items:center; flex-wrap:wrap; }
-      .gauge { width:240px; max-width:100%; }
-      .gauge-num { font-size:28px; font-weight:700; fill:#111827; }
-      .gauge-tick { font-size:9px; fill:#6b7280; }
-      .arc { stroke:#475569; }
-      .arc-low { stroke:#15803d; } .arc-moderate { stroke:#ca8a04; } .arc-high { stroke:#ea580c; } .arc-critical { stroke:#b91c1c; }
-      .facts { display:grid; grid-template-columns:auto 1fr; gap:0.25rem 0.75rem; margin:0; }
-      .facts dt { font-weight:700; }
+      .topbar { display:flex; justify-content:space-between; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
+      h1, h2 { margin:var(--sp-1) 0; }
+      .disclaimer { position:relative; border:2px dashed var(--warning); background:var(--surface-2); border-radius:var(--radius); padding:var(--sp-3) var(--sp-4); margin-bottom:var(--sp-4); }
+      .edu { float:right; color:var(--warning); margin:0 0 var(--sp-2) var(--sp-3); }
+      .score-card { overflow:hidden; }
+      .big-stamp { position:absolute; top:var(--sp-5); right:var(--sp-4); font-size:var(--fs-lg); padding:0.2rem 0.8rem; border-width:5px; opacity:0.85; transform:rotate(-9deg); pointer-events:none; }
+      .big-stamp.stamp-in { animation-name:st-stamp-big; }
+      @keyframes st-stamp-big { from { opacity:0; transform:rotate(-20deg) scale(2.2); } to { opacity:0.85; transform:rotate(-9deg) scale(1); } }
+      .band-low { color:var(--success); } .band-moderate { color:var(--warning); } .band-high { color:var(--danger); } .band-critical { color:var(--critical); }
+      @media (max-width: 640px) { .big-stamp { position:static; display:inline-flex; margin-bottom:var(--sp-2); } }
+      .disclaimer p { margin:var(--sp-1) 0 0; }
+      .synthetic { display:inline-block; border:1px solid var(--info); color:var(--info); border-radius:var(--radius-pill); padding:0.05rem 0.6rem; font-size:var(--fs-sm); font-weight:700; }
+      .score { display:flex; gap:var(--sp-5); align-items:center; flex-wrap:wrap; }
+      .gauge { width:260px; max-width:100%; }
+      .gauge-track { stroke:var(--surface-3); }
+      .gauge-num { font-size:28px; font-weight:700; fill:var(--text); }
+      .gauge-tick { font-size:9px; fill:var(--text-muted); }
+      .g-low { stop-color:var(--success); } .g-moderate { stop-color:var(--warning); } .g-high { stop-color:var(--danger); } .g-critical { stop-color:var(--critical); }
+      .needle { stroke:var(--text); }
+      .needle-hub { fill:var(--text); }
+      .facts { display:grid; grid-template-columns:auto 1fr; gap:var(--sp-1) var(--sp-3); margin:0; }
+      .facts dt { font-weight:700; color:var(--text-muted); }
       .facts dd { margin:0; }
-      .warning { border:1px solid #b45309; background:#fff7ed; padding:0.5rem 0.75rem; border-radius:4px; }
-      .notice { background:#f1f5f9; padding:0.4rem 0.6rem; border-radius:4px; }
+      .band { font-weight:700; }
+      .warning { border:1px solid var(--warning); background:var(--surface-2); padding:var(--sp-2) var(--sp-3); border-radius:var(--radius-sm); }
+      .notice { background:var(--surface-2); border:1px solid var(--border); padding:var(--sp-2) var(--sp-3); border-radius:var(--radius-sm); }
+      .chips { list-style:none; padding:0; margin:0 0 var(--sp-2); display:flex; flex-wrap:wrap; gap:var(--sp-2); }
+      .chip-completed { border-color:var(--success); color:var(--success); }
+      .chip-failed { border-color:var(--danger); color:var(--danger); }
+      .chip-skipped { border-style:dashed; color:var(--text-muted); }
       .table-wrap { overflow-x:auto; }
-      .expand { border:none; background:none; padding:0; text-align:left; font-weight:600; }
+      .expand { border:none; background:none; padding:0; text-align:left; font-weight:600; color:var(--text); }
       .bar-col { width:30%; }
-      .bar { background:#e5e7eb; height:0.6rem; border-radius:999px; overflow:hidden; min-width:80px; }
-      .bar-fill { background:#334155; height:100%; }
-      .contrib-row td { background:#f8fafc; }
-      .recs { list-style:none; padding:0; margin:0; display:grid; gap:0.75rem; }
-      .rec { border:1px solid #e5e7eb; border-radius:6px; padding:0.6rem 0.8rem; }
-      .rec-head { display:flex; gap:0.75rem; align-items:baseline; flex-wrap:wrap; }
-      .rec-title { margin:0; font-size:1.05rem; }
-      .priority { font-weight:700; font-size:0.9rem; }
-      .related { margin:0.25rem 0 0; }
+      .bar { background:var(--surface-3); height:0.6rem; border-radius:var(--radius-pill); overflow:hidden; min-width:80px; }
+      .bar-fill { background:linear-gradient(90deg, var(--primary), var(--primary-strong)); height:100%; border-radius:inherit; }
+      .contrib-row td { background:var(--surface-2); }
+      .spark { width:200px; height:50px; display:block; margin:var(--sp-2) 0; }
+      .spark-line { stroke:var(--primary); }
+      .spark-dot { fill:var(--primary); }
+      .recs { list-style:none; padding:0; margin:0; display:grid; gap:var(--sp-3); }
+      .rec { border:1px solid var(--border); border-left:4px solid var(--thread); border-radius:var(--radius); padding:var(--sp-3) var(--sp-4); background:var(--surface-2); }
+      .rec-head { display:flex; gap:var(--sp-3); align-items:baseline; flex-wrap:wrap; }
+      .rec-title { margin:0; font-size:var(--fs-lg); }
+      .priority { font-weight:700; font-size:var(--fs-sm); }
+      .priority-high { color:var(--danger); } .priority-medium { color:var(--warning); } .priority-low { color:var(--info); }
+      .related { margin:var(--sp-1) 0 0; }
       .finding-row td { overflow-wrap:anywhere; }
-      .finding-row a + a { margin-left:0.5rem; }
-      .finding-row:target { outline:2px solid #2563eb; }
+      .finding-row a + a { margin-left:var(--sp-2); }
+      .finding-row:target { outline:2px solid var(--focus); }
+      @media print { .needle, .needle-hub { stroke:#000; fill:#000; } .gauge-num { fill:#000; } }
     `,
   ],
 })
@@ -413,12 +482,17 @@ export class ReportPage {
   private readonly injector = inject(Injector);
 
   readonly track = scoreToArc(100).path;
+
+  sevIcon(severity: string): string {
+    return ({ critical: '⚠', high: '▲', medium: '■', low: '▽' } as Record<string, string>)[severity] ?? '•';
+  }
   readonly id = signal('');
   readonly validId = signal(false);
   readonly loading = signal(false);
   readonly error = signal('');
   readonly notFound = signal(false);
   readonly view = signal<ReportView | null>(null);
+  readonly noBreachNote = NO_BREACH_NOTE;
   readonly expanded = signal<ReadonlySet<string>>(new Set());
   readonly exporting = signal(false);
   readonly exportFailed = signal(false);

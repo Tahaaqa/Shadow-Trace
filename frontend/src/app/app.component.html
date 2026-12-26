@@ -1,4 +1,12 @@
-﻿<app-header></app-header>
-<main class="container">
-  <router-outlet />
-</main>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell" [class.with-sidebar]="auth.isAuthenticated()">
+  @if (auth.isAuthenticated()) {
+    <app-sidebar id="app-sidebar" class="sidebar-host" [class.open]="menuOpen()" [open]="menuOpen()" (navigate)="menuOpen.set(false)" />
+  }
+  <div class="main-col">
+    <app-header [menuOpen]="menuOpen()" (toggleMenu)="menuOpen.set(!menuOpen())" />
+    <main id="main" class="content" tabindex="-1">
+      <router-outlet />
+    </main>
+  </div>
+</div>

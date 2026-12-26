@@ -2,6 +2,9 @@ import { Request, Response } from "express";
 import mongoose from "mongoose";
 import { AuditLog, User } from "../models";
 import { writeAuditLog } from "../utils/audit";
+import { SpiderFootClient, isSpiderFootConfigured } from "../providers/spiderfoot.provider";
+
+const SOURCE_PING_TIMEOUT_MS = 2000;
 import { AUDIT_DEFAULT_LIMIT, USERS_DEFAULT_LIMIT, parseAdminListQuery, roleSchema } from "../validators/admin.validators";
 
 const isConfigured = (value: string | undefined): boolean => !!value && value !== "replace-me";
@@ -120,10 +123,14 @@ export const listAuditLogs = async (req: Request, res: Response): Promise<void> 
 };
 
 export const getSources = async (_req: Request, res: Response): Promise<void> => {
+  // SpiderFoot counts as configured only when its env is set AND it answers /ping within 2 s.
+  const spiderfootConfigured = isSpiderFootConfigured()
+    ? await new SpiderFootClient(undefined, undefined, undefined, SOURCE_PING_TIMEOUT_MS).ping(SOURCE_PING_TIMEOUT_MS)
+    : false;
   const sources = [
     {
       name: "spiderfoot",
-      configured: isConfigured(process.env.SPIDERFOOT_BASE_URL) && isConfigured(process.env.SPIDERFOOT_API_KEY),
+      configured: spiderfootConfigured === true,
     },
     {
       name: "intelowl",

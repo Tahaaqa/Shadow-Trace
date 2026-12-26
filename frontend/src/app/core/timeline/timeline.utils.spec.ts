@@ -7,7 +7,7 @@ const t = (min: number) => new Date(Date.UTC(2026, 0, 1, 0, min)).toISOString();
 
 describe('describeEvent', () => {
   it('describes every known type with an icon and a text label', () => {
-    const types = ['SCAN_STARTED', 'ENTITY_DISCOVERED', 'RELATIONSHIP_INFERRED', 'BREACH_FOUND', 'FINDING_REMOVED', 'SCORE_CHANGED', 'RECOMMENDATION_GENERATED', 'SCAN_COMPLETED', 'SCAN_FAILED'];
+    const types = ['SCAN_STARTED', 'ENTITY_DISCOVERED', 'RELATIONSHIP_INFERRED', 'BREACH_FOUND', 'FINDING_REMOVED', 'SCORE_CHANGED', 'RECOMMENDATION_GENERATED', 'SCAN_COMPLETED', 'SCAN_FAILED', 'PROVIDER_COMPLETED', 'PROVIDER_FAILED', 'PROVIDER_SKIPPED'];
     const labels = new Set<string>();
     for (const type of types) {
       const d = describeEvent({ type, payload: {} });
@@ -173,5 +173,15 @@ describe('groupByScan / latestChangeSummary', () => {
   it('ignores events with an invalid createdAt and never throws on odd input', () => {
     expect(() => groupByScan([null, 1, 'x', { type: 'SCAN_STARTED', createdAt: 'not a date' }])).not.toThrow();
     expect(groupByScan([{ type: 'SCAN_STARTED', createdAt: 'nope' }, { type: 'SCAN_COMPLETED', createdAt: t(1) }]).length).toBe(1);
+  });
+});
+
+describe('describeEvent provider events', () => {
+  it('labels the three provider events with known provider names and safe details', () => {
+    expect(describeEvent({ type: 'PROVIDER_COMPLETED', payload: { provider: 'xposedornot', findings: 3, ms: 120 } })).toEqual(jasmine.objectContaining({ icon: '✓', label: 'Source checked: XposedOrNot', detail: '3 finding(s)' }));
+    expect(describeEvent({ type: 'PROVIDER_FAILED', payload: { provider: 'spiderfoot', reason: 'SpiderFoot unreachable' } })).toEqual(jasmine.objectContaining({ icon: '✕', label: 'Source failed: SpiderFoot', detail: 'SpiderFoot unreachable' }));
+    expect(describeEvent({ type: 'PROVIDER_SKIPPED', payload: { provider: 'maigret', reason: 'not available' } })).toEqual(jasmine.objectContaining({ label: 'Source skipped: Maigret', detail: 'not available' }));
+    expect(describeEvent({ type: 'PROVIDER_FAILED', payload: { provider: '<img src=x>', reason: 'x'.repeat(300) } })).toEqual(jasmine.objectContaining({ label: 'Source failed: unknown source' }));
+    expect(describeEvent({ type: 'PROVIDER_FAILED', payload: { provider: 'spiderfoot', reason: 'x'.repeat(300) } }).detail.length).toBeLessThanOrEqual(80);
   });
 });

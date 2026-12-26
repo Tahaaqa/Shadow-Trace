@@ -130,3 +130,100 @@ export const toCytoscapeElements = (nodes: GraphNode[], edges: GraphEdge[]): Cyt
 
   return [...nodeElements, ...edgeElements];
 };
+
+/** More leaves than this of one type on one parent are shown as a single group node. */
+export const GROUP_THRESHOLD = 6;
+
+export interface LeafGroup {
+  /** "group:<parentId>:<type>" */
+  id: string;
+  parentId: string;
+  type: string;
+  memberIds: string[];
+  maxConfidence: number;
+  warning: boolean;
+}
+
+export const groupId = (parentId: string, type: string): string => `group:${parentId}:${type}`;
+
+const PLURALS: Readonly<Record<string, string>> = { ip: "IPs", breach: "breaches" };
+export const pluralType = (type: string, count: number): string =>
+  count === 1 ? type : PLURALS[type] ?? (/(s|x|ch|sh)$/.test(type) ? `${type}es` : `${type}s`);
+
+/**
+ * Collapse leaf nodes (exactly one connection, never the seed) that share a parent and a type into one group
+ * when there are more than `threshold` of them and the group is not in `expanded`. Members and their edges are
+ * removed from the returned nodes/edges; everything else is returned unchanged.
+ */
+export const groupLeaves = (
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  opts: { seedId?: string | null; expanded: ReadonlySet<string>; threshold?: number }
+): { nodes: GraphNode[]; edges: GraphEdge[]; groups: LeafGroup[] } => {
+  const threshold = opts.threshold ?? GROUP_THRESHOLD;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const links = new Map<string, GraphEdge[]>();
+  for (const e of edges) {
+    if (e.from === e.to || !byId.has(e.from) || !byId.has(e.to)) continue;
+    for (const end of [e.from, e.to]) links.set(end, [...(links.get(end) ?? []), e]);
+  }
+  const candidates = new Map<string, { parentId: string; type: string; members: GraphNode[]; edgeIds: string[] }>();
+  for (const n of nodes) {
+    const own = links.get(n.id) ?? [];
+    if (n.id === opts.seedId || own.length !== 1) continue;
+    const parentId = own[0].from === n.id ? own[0].to : own[0].from;
+    const key = groupId(parentId, n.type);
+    const c = candidates.get(key) ?? { parentId, type: n.type, members: [], edgeIds: [] };
+    c.members.push(n);
+    c.edgeIds.push(own[0].id);
+    candidates.set(key, c);
+  }
+  const groups: LeafGroup[] = [];
+  const hiddenNodes = new Set<string>();
+  const hiddenEdges = new Set<string>();
+  for (const [id, c] of candidates) {
+    if (c.members.length <= threshold || opts.expanded.has(id)) continue;
+    // a parent that is itself grouped away would leave the group floating: keep those expanded
+    groups.push({
+      id,
+      parentId: c.parentId,
+      type: c.type,
+      memberIds: c.members.map((m) => m.id),
+      maxConfidence: Math.max(...c.members.map((m) => m.confidence)),
+      warning: c.members.some((m) => m.warning),
+    });
+    c.members.forEach((m) => hiddenNodes.add(m.id));
+    c.edgeIds.forEach((e) => hiddenEdges.add(e));
+  }
+  const live = groups.filter((g) => !hiddenNodes.has(g.parentId));
+  if (live.length !== groups.length) {
+    return groupLeaves(nodes, edges, { ...opts, expanded: new Set([...opts.expanded, ...groups.filter((g) => hiddenNodes.has(g.parentId)).map((g) => g.id)]) });
+  }
+  return {
+    nodes: nodes.filter((n) => !hiddenNodes.has(n.id)),
+    edges: edges.filter((e) => !hiddenEdges.has(e.id)),
+    groups,
+  };
+};
+
+/** Cytoscape elements for group nodes and their edge to the parent. */
+export const groupElements = (groups: LeafGroup[]): CytoscapeElement[] =>
+  groups.flatMap((g): CytoscapeElement[] => [
+    {
+      data: {
+        id: g.id,
+        label: `${g.warning ? "⚠ " : ""}${g.memberIds.length} ${pluralType(g.type, g.memberIds.length)}`,
+        type: g.type,
+        isGroup: true,
+        parentId: g.parentId,
+        count: g.memberIds.length,
+        confidence: g.maxConfidence,
+        size: Math.min(90, 44 + Math.sqrt(g.memberIds.length) * 4),
+      },
+      classes: ["group", g.type, g.warning ? "warning" : ""].filter(Boolean).join(" "),
+    },
+    {
+      data: { id: `${g.id}:edge`, source: g.parentId, target: g.id, relationship: "group", confidence: g.maxConfidence, evidenceCount: 0, width: 3 },
+      classes: "group-edge",
+    },
+  ]);

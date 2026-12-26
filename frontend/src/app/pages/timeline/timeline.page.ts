@@ -25,7 +25,7 @@ interface EventRow {
   template: `
     <section class="card">
       <div class="topbar">
-        <h1>Timeline</h1>
+        <div><span class="eyebrow">Case log</span><h1>Timeline</h1></div>
         @if (validId()) {
           <nav class="actions" aria-label="Investigation pages">
             <a [routerLink]="['/graph', id()]">Graph</a>
@@ -88,7 +88,12 @@ interface EventRow {
           </button>
         </div>
         @if (loading()) {
-          <p class="muted" role="status" aria-live="polite">Loading events...</p>
+          <p class="visually-hidden" role="status" aria-live="polite">Loading events...</p>
+          <ol class="events" aria-hidden="true">
+            @for (i of [1, 2, 3]; track i) {
+              <li class="event"><span class="icon skeleton"></span><div class="body"><span class="skeleton sk-line"></span><span class="skeleton sk-line short"></span></div></li>
+            }
+          </ol>
         }
         @if (error()) {
           <div>
@@ -101,7 +106,7 @@ interface EventRow {
             No events yet. Run a scan from the <a routerLink="/investigation">dashboard</a>.
           </p>
         }
-        @if (!error() && rows().length > 0) {
+        @if (!loading() && !error() && rows().length > 0) {
           <ol class="events">
             @for (r of rows(); track trackRow($index, r)) {
               <li class="event">
@@ -142,18 +147,33 @@ interface EventRow {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; }
-      h1, h2 { margin:0.25rem 0; }
-      .counts { list-style:none; padding:0; margin:0.5rem 0; display:grid; gap:0.3rem; }
-      .notice { background:#fffbeb; border:1px solid #f59e0b; padding:0.4rem 0.6rem; border-radius:4px; }
-      .events { list-style:none; padding:0; margin:0.5rem 0; }
-      .event { display:flex; gap:0.6rem; padding:0.5rem 0; border-bottom:1px solid #e5e7eb; }
-      .icon { width:1.5rem; text-align:center; font-size:1.1rem; }
-      .body { flex:1; min-width:0; }
-      .line { display:flex; gap:0.75rem; flex-wrap:wrap; align-items:baseline; }
-      .detail { overflow-wrap:anywhere; }
-      .links { display:flex; gap:0.75rem; font-size:0.9rem; }
-      .pager { align-items:center; margin-top:0.75rem; }
+      .topbar { display:flex; justify-content:space-between; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
+      h1, h2 { margin:var(--sp-1) 0; }
+      .topbar a { margin-right:var(--sp-2); }
+      .counts { list-style:none; padding:0; margin:var(--sp-2) 0; display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:var(--sp-2); }
+      .counts li { background:var(--surface-2); border:1px solid var(--border); border-left:4px solid var(--thread); border-radius:var(--radius-sm); padding:var(--sp-2) var(--sp-3); }
+      .counts strong { font-family:var(--font-display); font-size:var(--fs-lg); }
+      .notice { background:var(--surface-2); border:1px solid var(--warning); padding:var(--sp-2) var(--sp-3); border-radius:var(--radius-sm); }
+      /* vertical rail with an icon per event */
+      .events { list-style:none; padding:0; margin:var(--sp-3) 0; position:relative; }
+      /* the red thread running through every event */
+      .events::before { content:""; position:absolute; left:calc(1rem - 1px); top:0.5rem; bottom:0.5rem; width:2px; background:repeating-linear-gradient(to bottom, var(--thread) 0 8px, transparent 8px 12px); opacity:0.8; }
+      .event { display:flex; gap:var(--sp-3); padding:var(--sp-2) 0; position:relative; }
+      .icon { flex:none; width:2rem; height:2rem; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:var(--surface); border:3px double var(--thread); color:var(--text); font-size:0.95rem; position:relative; z-index:1; box-shadow:0 2px 4px rgb(0 0 0 / 0.3); transition:transform var(--dur) ease; }
+      .event:hover .icon { transform:scale(1.12) rotate(-8deg); }
+      .icon.skeleton { border-color:transparent; }
+      /* index card */
+      .body { flex:1; min-width:0; background-color:var(--surface-2); background-image:linear-gradient(to bottom, transparent 1.6rem, var(--thread) 1.6rem, var(--thread) calc(1.6rem + 1px), transparent calc(1.6rem + 1px)); background-repeat:no-repeat; border:1px solid var(--border); border-radius:var(--radius-sm); padding:var(--sp-2) var(--sp-3); box-shadow:var(--shadow-1); transition:transform var(--dur) ease, box-shadow var(--dur) ease; }
+      .event:hover .body { transform:translateX(3px); box-shadow:var(--shadow-2); }
+      .label { font-family:var(--font-display); }
+      .line { display:flex; gap:var(--sp-3); flex-wrap:wrap; align-items:baseline; justify-content:space-between; }
+      .line time { font-size:var(--fs-sm); }
+      .detail { overflow-wrap:anywhere; color:var(--text-muted); font-size:var(--fs-sm); }
+      .links { display:flex; gap:var(--sp-3); font-size:var(--fs-sm); }
+      .links:empty { display:none; }
+      .pager { align-items:center; margin-top:var(--sp-3); }
+      .sk-line { display:block; height:0.9rem; width:70%; margin:0.2rem 0; }
+      .sk-line.short { width:40%; }
     `,
   ],
 })

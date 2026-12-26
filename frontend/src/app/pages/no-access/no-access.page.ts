@@ -7,7 +7,8 @@ import { AuthService } from '../../core/auth/auth.service';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <section class="card">
+    <section class="card pinned">
+      <span class="stamp denied" aria-hidden="true">Access denied</span>
       <h1>No access</h1>
       <p>
         You are logged in with the role <strong>{{ role() }}</strong>. This role has no access to the
@@ -17,6 +18,7 @@ import { AuthService } from '../../core/auth/auth.service';
       <button type="button" (click)="logout()">Logout</button>
     </section>
   `,
+  styles: [`.denied { color: var(--danger); font-size: var(--fs-md); margin-bottom: var(--sp-3); }`],
 })
 export class NoAccessPage {
   private readonly auth = inject(AuthService);

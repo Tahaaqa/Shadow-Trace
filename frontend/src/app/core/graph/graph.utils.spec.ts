@@ -1,4 +1,4 @@
-﻿import { applyFilters, edgeWidth, isLowConfidenceEdge, mergeGraph, nodeSize, safeExternalUrl, toCytoscapeElements } from "./graph.utils";
+﻿import { GROUP_THRESHOLD, groupElements, groupLeaves, pluralType, applyFilters, edgeWidth, isLowConfidenceEdge, mergeGraph, nodeSize, safeExternalUrl, toCytoscapeElements } from "./graph.utils";
 import { GraphEdge, GraphNode } from "./graph.model";
 
 const node = (id: string, overrides: Partial<GraphNode> = {}): GraphNode => ({
@@ -116,5 +116,58 @@ describe("graph.utils", () => {
     const els = toCytoscapeElements([node("n1"), node("n2")], [edge("e1", "n1", "n2", { confidence: 1 })]);
     const e = els.find((x) => x.data["id"] === "e1");
     expect(e?.data["width"]).toBe(4);
+  });
+});
+
+describe('groupLeaves', () => {
+  const node = (id: string, type: string, extra: Partial<GraphNode> = {}): GraphNode => ({
+    id, type, value: id, confidence: 0.8, firstSeenAt: '', lastSeenAt: '', degree: 1, warning: false, ...extra,
+  });
+  const edge = (from: string, to: string): GraphEdge => ({ id: `${from}-${to}`, from, to, relationship: 'r', confidence: 0.8, firstSeenAt: '', evidenceCount: 1 });
+  const star = (count: number, type = 'breach') => {
+    const leaves = Array.from({ length: count }, (_, i) => node(`l${i}`, type, { confidence: i === 2 ? 0.95 : 0.5, warning: i === 3 }));
+    return { nodes: [node('seed', 'email'), ...leaves], edges: leaves.map((l) => edge('seed', l.id)) };
+  };
+
+  it('keeps small sets as they are', () => {
+    const g = star(GROUP_THRESHOLD);
+    const r = groupLeaves(g.nodes, g.edges, { seedId: 'seed', expanded: new Set() });
+    expect(r.groups).toEqual([]);
+    expect(r.nodes.length).toBe(GROUP_THRESHOLD + 1);
+  });
+
+  it('collapses many same-type leaves on one parent into one group, and expands on request', () => {
+    const g = star(216);
+    const r = groupLeaves(g.nodes, g.edges, { seedId: 'seed', expanded: new Set() });
+    expect(r.nodes.map((n) => n.id)).toEqual(['seed']);
+    expect(r.edges).toEqual([]);
+    expect(r.groups.length).toBe(1);
+    expect(r.groups[0]).toEqual(jasmine.objectContaining({ id: 'group:seed:breach', parentId: 'seed', type: 'breach', maxConfidence: 0.95, warning: true }));
+    expect(r.groups[0].memberIds.length).toBe(216);
+    const open = groupLeaves(g.nodes, g.edges, { seedId: 'seed', expanded: new Set(['group:seed:breach']) });
+    expect(open.groups).toEqual([]);
+    expect(open.nodes.length).toBe(217);
+  });
+
+  it('never groups the seed, nodes with two links, or mixed types together', () => {
+    const g = star(8, 'profile');
+    g.nodes.push(...Array.from({ length: 3 }, (_, i) => node(`d${i}`, 'domain')));
+    g.edges.push(...[0, 1, 2].map((i) => edge('seed', `d${i}`)), edge('l0', 'd0'));
+    const r = groupLeaves(g.nodes, g.edges, { seedId: 'seed', expanded: new Set() });
+    expect(r.groups.map((x) => x.id)).toEqual(['group:seed:profile']);
+    expect(r.groups[0].memberIds).not.toContain('l0'); // l0 has two links
+    expect(r.nodes.map((n) => n.id)).toEqual(jasmine.arrayContaining(['seed', 'l0', 'd0', 'd1', 'd2']));
+  });
+
+  it('group elements carry a count label and an edge to the parent', () => {
+    const g = star(46, 'profile');
+    const els = groupElements(groupLeaves(g.nodes, g.edges, { seedId: 'seed', expanded: new Set() }).groups);
+    expect(els[0].data['label']).toBe('⚠ 46 profiles'); // one member carries a warning
+    expect(els[0].data['isGroup']).toBeTrue();
+    expect(els[0].classes).toBe('group profile warning');
+    expect(els[1].data).toEqual(jasmine.objectContaining({ source: 'seed', target: 'group:seed:profile' }));
+    expect(pluralType('breach', 2)).toBe('breaches');
+    expect(pluralType('ip', 9)).toBe('IPs');
+    expect(pluralType('email', 1)).toBe('email');
   });
 });

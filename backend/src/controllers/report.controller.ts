@@ -1,7 +1,7 @@
 ﻿import { Request, Response } from "express";
 import mongoose from "mongoose";
-import { env } from "../config/env";
-import { Edge, Entity, Event, Finding, Investigation } from "../models";
+import { KNOWN_PROVIDERS, env } from "../config/env";
+import { Edge, Entity, Event, Finding, Investigation, Scan } from "../models";
 import { computeScore } from "../services/scoring/score";
 import { generateRecommendations } from "../services/scoring/recommendations";
 import { normalizeValue } from "../services/graph.service";
@@ -20,6 +20,26 @@ const isHttpUrl = (value: unknown): string | null => {
   }
 };
 
+const COVERAGE_STATUS: Record<string, "completed" | "failed" | "skipped"> = {
+  PROVIDER_COMPLETED: "completed",
+  PROVIDER_FAILED: "failed",
+  PROVIDER_SKIPPED: "skipped",
+};
+
+/** Sources checked by the latest scan, from its PROVIDER_* events. */
+const latestCoverage = async (investigationId: string) => {
+  const latest = await Scan.findOne({ investigationId }).sort({ startedAt: -1, _id: -1 }).select({ _id: 1 }).lean();
+  if (!latest) return [];
+  const events = await Event.find({
+    investigationId,
+    type: { $in: Object.keys(COVERAGE_STATUS) },
+    "payload.scanId": latest._id.toString(),
+  }).sort({ createdAt: 1, _id: 1 }).limit(20).lean();
+  return events
+    .filter((e: any) => (KNOWN_PROVIDERS as readonly string[]).includes(String(e.payload?.provider)))
+    .map((e: any) => ({ provider: String(e.payload.provider), status: COVERAGE_STATUS[e.type], at: e.createdAt }));
+};
+
 export const getInvestigationReport = async (req: Request, res: Response): Promise<void> => {
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) {
@@ -33,11 +53,12 @@ export const getInvestigationReport = async (req: Request, res: Response): Promi
     return;
   }
 
-  const [findingsRaw, entitiesRaw, edgesRaw, scoreEvents] = await Promise.all([
+  const [findingsRaw, entitiesRaw, edgesRaw, scoreEvents, coverage] = await Promise.all([
     Finding.find({ investigationId: id }).sort({ discoveredAt: -1, _id: -1 }).limit(501).lean(),
     Entity.find({ investigationId: id }).sort({ confidence: -1, _id: 1 }).limit(1001).lean(),
     Edge.find({ investigationId: id }).sort({ confidence: -1, _id: 1 }).limit(3001).lean(),
     Event.find({ investigationId: id, type: "SCORE_CHANGED" }).sort({ createdAt: -1, _id: -1 }).limit(10).lean(),
+    latestCoverage(id),
   ]);
 
   const truncated = findingsRaw.length > 500 || entitiesRaw.length > 1000 || edgesRaw.length > 3000;
@@ -80,7 +101,7 @@ export const getInvestigationReport = async (req: Request, res: Response): Promi
     investigationId: id,
     generatedAt: now.toISOString(),
     modelVersion: score.modelVersion,
-    mode: env.scanProvider === "synthetic" ? "synthetic" : env.scanProvider,
+    mode: env.scanProviders.length === 1 && env.scanProviders[0] === "synthetic" ? "synthetic" : env.scanProviders.join(","),
     disclaimer: "Estimated, probabilistic exposure for educational use. Findings are not facts about a real person.",
     score: {
       value: score.value,
@@ -93,6 +114,7 @@ export const getInvestigationReport = async (req: Request, res: Response): Promi
     history,
     findings: reportFindings,
     recommendations,
+    coverage,
     truncated,
   });
 };

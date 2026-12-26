@@ -11,7 +11,9 @@ import { homeForRole } from '../../core/auth/role.guard';
   standalone: true,
   imports: [ReactiveFormsModule],
   template: `
-    <section class="card auth">
+    <section class="card auth pinned">
+      <span class="stamp edu" aria-hidden="true">Educational use</span>
+      <span class="eyebrow">Case file · ShadowTrace</span>
       <h1>{{ mode === 'login' ? 'Login' : 'Register' }}</h1>
       <p class="muted">Use your account to access ShadowTrace.</p>
     
@@ -49,10 +51,13 @@ import { homeForRole } from '../../core/auth/role.guard';
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      .auth { max-width: 520px; margin: 2rem auto; }
+      .auth { max-width: 520px; margin: 3rem auto; padding: var(--sp-6) var(--sp-5) var(--sp-5); border-left: 5px solid var(--thread); transform: rotate(-0.4deg); }
+      .auth h1 { margin-top: var(--sp-1); }
+      .edu { position: absolute; top: var(--sp-4); right: var(--sp-4); color: var(--primary); transform: rotate(6deg); }
       form { display: grid; gap: 0.75rem; }
       label { display: grid; gap: 0.35rem; font-weight: 600; }
       .mode { margin-bottom: 1rem; }
+      @media (prefers-reduced-motion: reduce) { .auth { transform: none; } }
     `,
   ],
 })

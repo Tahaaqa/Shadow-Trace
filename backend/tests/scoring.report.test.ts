@@ -1,8 +1,7 @@
-﻿import request from "supertest";
+import request from "supertest";
 import { app, registerAndLogin } from "./helpers";
 import { env } from "../src/config/env";
 import { Edge, Entity, Event, Finding, Investigation } from "../src/models";
-import { seedAll } from "../src/scripts/seed";
 import { computeScore } from "../src/services/scoring/score";
 import { generateRecommendations } from "../src/services/scoring/recommendations";
 import { recommendationHashInput, hashRecommendationState } from "../src/services/scan.service";
@@ -122,11 +121,12 @@ describe("report and scan scoring integration", () => {
     expect((await request(app).get(`/api/investigations/not-an-id/report`).set("Authorization", `Bearer ${token}`)).status).toBe(404);
   });
 
-  test("12. seed SCORE_CHANGED to equals computeScore of seeded data", async () => {
-    process.env.SEED_ADMIN_PASSWORD = "SeedAdminPassword123!";
-    process.env.SEED_INVESTIGATOR_PASSWORD = "SeedInvestigator123!";
-    await seedAll();
-    const inv = await Investigation.findOne({ label: "Synthetic demo", inputValue: "synthetic.user@example.com" }).lean();
+  test("12. after a scan, SCORE_CHANGED to equals computeScore of the stored data", async () => {
+    const token = await auth("r12@example.com");
+    const created = await createInvestigation(token, "score12@example.com");
+    const s = await request(app).post(`/api/investigations/${created._id}/scan`).set("Authorization", `Bearer ${token}`);
+    await waitForScan(token, s.body.scanId);
+    const inv = await Investigation.findById(created._id).lean();
     expect(inv).toBeTruthy();
     const [findings, entities, edges] = await Promise.all([
       Finding.find({ investigationId: inv!._id }).sort({ discoveredAt: -1, _id: -1 }).limit(500).lean(),

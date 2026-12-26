@@ -75,6 +75,22 @@ describe('ReportPage', () => {
     expect(good.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
+  it('shows "Sources checked" chips from coverage', () => {
+    const f = setup(baseReport({ coverage: [{ provider: 'spiderfoot', status: 'completed', at: '2026-01-01T00:00:00Z' }, { provider: 'xposedornot', status: 'failed', at: '2026-01-01T00:00:00Z' }] }));
+    const chips = Array.from(el(f).querySelectorAll('[data-testid="coverage"] .chip')).map((c) => c.textContent!.replace(/\s+/g, ' ').trim());
+    expect(chips).toEqual(['✓ SpiderFoot: checked', '✕ XposedOrNot: failed']);
+  });
+
+  it('shows the no-breach note only when there are no breach findings', () => {
+    const withBreach = setup(baseReport());
+    expect(el(withBreach).querySelector('[data-testid="no-breach-note"]')).toBeNull();
+    withBreach.destroy();
+    TestBed.resetTestingModule();
+    const none = setup(baseReport({ findings: baseReport().findings.filter((x) => x.category !== 'breach') }));
+    expect(el(none).querySelector('[data-testid="no-breach-note"]')!.textContent!.trim())
+      .toBe('No breach data was found in the sources checked. This is not proof the identity is safe.');
+  });
+
   it('shows the limitedEvidence warning only when true', () => {
     const f = setup(baseReport());
     expect(el(f).querySelector('.limited-evidence')?.textContent).toContain('Based on fewer than two independent sources');

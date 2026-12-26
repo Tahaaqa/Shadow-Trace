@@ -2,8 +2,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Subject, VirtualTimeScheduler, of } from 'rxjs';
-import { InvestigationPage } from './investigation.page';
+import { Subject, VirtualTimeScheduler, finalize, of } from 'rxjs';
+import { InvestigationPage, LIST_REFRESH_INTERVAL_MS, LIST_REFRESH_MAX_POLLS, SCORE_CONCURRENCY, formatElapsed } from './investigation.page';
+import { ReportService } from '../../core/report/report.service';
 import { InvestigationService } from '../../core/investigations/investigation.service';
 import { Investigation, InvestigationListResponse } from '../../core/investigations/investigation.models';
 import { ScanService } from '../../core/scans/scan.service';
@@ -22,6 +23,7 @@ describe('InvestigationPage (dashboard scan control)', () => {
   let vts: VirtualTimeScheduler;
   let listSpy: jasmine.Spy;
   let listStatus: string;
+  let reportSpy: jasmine.Spy;
   const advance = (ms: number) => {
     const target = vts.frame + ms;
     vts.maxFrames = target;
@@ -32,12 +34,14 @@ describe('InvestigationPage (dashboard scan control)', () => {
   const setup = (scanService?: Partial<ScanService>) => {
     vts = new VirtualTimeScheduler();
     listSpy = jasmine.createSpy('list').and.callFake(() => of(listOf(listStatus)));
+    reportSpy = jasmine.createSpy('getReport').and.callFake(() => of({ score: { value: 62, band: 'High' } }));
     const providers: any[] = [
       provideRouter([]),
       provideHttpClient(withXhr()),
       provideHttpClientTesting(),
       { provide: InvestigationService, useValue: { list: listSpy, create: () => of({}), delete: () => of(void 0) } },
       { provide: POLL_SCHEDULER, useValue: vts },
+      { provide: ReportService, useValue: { getReport: reportSpy } },
     ];
     if (scanService) providers.push({ provide: ScanService, useValue: scanService });
     TestBed.configureTestingModule({ imports: [InvestigationPage], providers });
@@ -103,25 +107,25 @@ describe('InvestigationPage (dashboard scan control)', () => {
     expect(badgeText(fixture)).toBe('running');
     expect(listSpy.calls.count()).toBe(1);
 
-    advance(2000);
+    advance(LIST_REFRESH_INTERVAL_MS);
     expect(listSpy.calls.count()).toBe(2);
     listStatus = 'completed';
-    advance(2000);
+    advance(LIST_REFRESH_INTERVAL_MS);
     expect(listSpy.calls.count()).toBe(3);
     fixture.detectChanges();
     expect(badgeText(fixture)).toBe('completed');
-    advance(60000);
+    advance(LIST_REFRESH_INTERVAL_MS * LIST_REFRESH_MAX_POLLS);
     expect(listSpy.calls.count()).toBe(3);
     expect(vts.actions.length).toBe(0);
     expect(runAndWatch).not.toHaveBeenCalled();
   });
 
-  it('the list refresh stops after 60 polls', () => {
+  it('the list refresh stops after LIST_REFRESH_MAX_POLLS polls', () => {
     listStatus = 'running';
     setup({ runAndWatch: jasmine.createSpy('runAndWatch') });
     vts.maxFrames = Infinity;
     vts.flush();
-    expect(listSpy.calls.count()).toBe(1 + 60);
+    expect(listSpy.calls.count()).toBe(1 + LIST_REFRESH_MAX_POLLS);
     expect(vts.actions.length).toBe(0);
   });
 
@@ -132,8 +136,64 @@ describe('InvestigationPage (dashboard scan control)', () => {
     expect(vts.actions.length).toBe(1);
     fixture.destroy();
     expect(vts.actions.length).toBe(0);
-    advance(100000);
+    advance(LIST_REFRESH_INTERVAL_MS * (LIST_REFRESH_MAX_POLLS + 10));
     expect(listSpy.calls.count()).toBe(1);
     expect(states.observed).toBeFalse();
+  });
+
+  it('score chips load from the report API only for scanned rows, at most SCORE_CONCURRENCY at a time, and refetch only when the last scan changed', () => {
+    listStatus = 'completed';
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...inv('completed'), _id: `${i}`.repeat(24), completedAt: '2026-01-02T00:00:00Z' }));
+    const never = { ...inv('created'), _id: 'f'.repeat(24), completedAt: null };
+    const pending: Array<Subject<unknown>> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    setup();
+    listSpy.and.returnValue(of({ items: [...many, never], page: 1, limit: 10, total: 7 }));
+    reportSpy.and.callFake(() => {
+      const s = new Subject<unknown>();
+      pending.push(s);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return s.pipe(finalize(() => inFlight--));
+    });
+    const fixture = TestBed.createComponent(InvestigationPage);
+    fixture.detectChanges();
+    expect(reportSpy.calls.count()).toBe(SCORE_CONCURRENCY);
+    while (pending.length) {
+      const s = pending.shift()!;
+      s.next({ score: { value: 41.6, band: 'Moderate' } });
+      s.complete();
+    }
+    fixture.detectChanges();
+    expect(reportSpy.calls.count()).toBe(6);
+    expect(maxInFlight).toBe(SCORE_CONCURRENCY);
+    const chip = fixture.nativeElement.querySelector(`[data-testid="score-${'0'.repeat(24)}"]`) as HTMLElement;
+    expect(chip.textContent!.replace(/\s+/g, ' ').trim()).toBe('◐ 42 · Moderate');
+    expect(fixture.nativeElement.querySelector(`[data-testid="score-${'f'.repeat(24)}"]`)).toBeNull();
+
+    fixture.componentInstance.load();
+    expect(reportSpy.calls.count()).toBe(6);
+  });
+
+  it('summary cards show the total, the last scan status and its score band', () => {
+    listStatus = 'completed';
+    const fixture = setup();
+    expect(reportSpy).not.toHaveBeenCalled(); // completedAt null: never scanned
+    listSpy.and.returnValue(of({ items: [{ ...inv('completed'), completedAt: '2026-01-02T00:00:00Z' }], page: 1, limit: 10, total: 1 }));
+    fixture.componentInstance.load();
+    fixture.detectChanges();
+    const text = (id: string) => (fixture.nativeElement.querySelector(`[data-testid="${id}"]`) as HTMLElement).textContent!.replace(/\s+/g, ' ').trim();
+    expect(text('stat-total')).toBe('1');
+    expect(text('stat-last')).toBe('✓ completed');
+    expect(text('stat-band')).toBe('● High · 62');
+  });
+
+  it('formatElapsed', () => {
+    expect(formatElapsed(0)).toBe('0m 00s');
+    expect(formatElapsed(65_000)).toBe('1m 05s');
+    expect(formatElapsed(3_725_000)).toBe('1h 02m 05s');
+    expect(formatElapsed(-5)).toBe('0m 00s');
+    expect(formatElapsed(NaN)).toBe('0m 00s');
   });
 });

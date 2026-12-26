@@ -1,5 +1,5 @@
 import { ReportFinding, ReportRecommendation } from './report.models';
-import { deltaView, findingAnchorId, relatedFindings, scoreToArc, uniqueRecommendations } from './report.utils';
+import { coverageView, deltaView, gaugeNeedle, sparkline, findingAnchorId, relatedFindings, scoreToArc, uniqueRecommendations } from './report.utils';
 
 const HEX1 = '111111111111111111111111';
 const HEX2 = '222222222222222222222222';
@@ -71,5 +71,42 @@ describe('report helpers', () => {
     expect(deltaView(0)).toEqual(jasmine.objectContaining({ arrow: '→', text: '0' }));
     expect(deltaView(null).text).toBe('n/a');
     expect(deltaView(NaN).text).toBe('n/a');
+  });
+});
+
+describe('coverageView', () => {
+  it('keeps known providers and statuses only, one chip per provider, with icon and text', () => {
+    const chips = coverageView([
+      { provider: 'spiderfoot', status: 'completed', at: 'x' },
+      { provider: 'xposedornot', status: 'failed', at: 'x' },
+      { provider: 'maigret', status: 'skipped', at: 'x' },
+      { provider: 'evil<script>', status: 'completed', at: 'x' },
+      { provider: 'spiderfoot', status: 'weird', at: 'x' },
+      null,
+      'x',
+    ]);
+    expect(chips.map((c) => `${c.icon} ${c.label}: ${c.status}`)).toEqual(['✓ SpiderFoot: checked', '✕ XposedOrNot: failed', '– Maigret: skipped']);
+    expect(coverageView(undefined)).toEqual([]);
+    expect(coverageView({})).toEqual([]);
+  });
+});
+
+describe('gaugeNeedle and sparkline', () => {
+  it('needle points left at 0, up at 50, right at 100, and clamps', () => {
+    expect(gaugeNeedle(0)).toEqual({ x: 42, y: 100 });
+    expect(gaugeNeedle(50)).toEqual({ x: 100, y: 42 });
+    expect(gaugeNeedle(100)).toEqual({ x: 158, y: 100 });
+    expect(gaugeNeedle(150)).toEqual(gaugeNeedle(100));
+    expect(gaugeNeedle('x')).toEqual(gaugeNeedle(0));
+  });
+
+  it('sparkline needs two finite points, scales 0..100 into the box and skips junk', () => {
+    expect(sparkline([])).toBeNull();
+    expect(sparkline([50])).toBeNull();
+    expect(sparkline([null, 'x', NaN, 40])).toBeNull();
+    const s = sparkline([0, 100], 160, 40, 3)!;
+    expect(s.points).toBe('3,37 157,3');
+    expect(s.last).toEqual({ x: 157, y: 3 });
+    expect(sparkline([10, null, 30, 200])!.max).toBe(100);
   });
 });

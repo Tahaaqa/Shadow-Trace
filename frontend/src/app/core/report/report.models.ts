@@ -54,6 +54,12 @@ export interface ReportHistoryEntry {
   to: number | null;
 }
 
+export interface ReportCoverage {
+  provider: string;
+  status: 'completed' | 'failed' | 'skipped' | string;
+  at: string;
+}
+
 export interface InvestigationReport {
   investigationId: string;
   generatedAt: string;
@@ -71,5 +77,7 @@ export interface InvestigationReport {
   history: ReportHistoryEntry[];
   findings: ReportFinding[];
   recommendations: ReportRecommendation[];
+  /** Sources checked by the latest scan (absent on older API versions). */
+  coverage?: ReportCoverage[];
   truncated: boolean;
 }

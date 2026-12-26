@@ -11,6 +11,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
   ChangeDetectionStrategy
 } from "@angular/core";
@@ -22,7 +23,29 @@ type CytoscapeFactory = typeof import("cytoscape");
 import { Subscription } from "rxjs";
 import { GraphService } from "../../core/graph/graph.service";
 import { EntityDetail, GraphEdge, GraphNode } from "../../core/graph/graph.model";
-import { applyFilters, isLowConfidenceEdge, mergeGraph, nodeSize, safeExternalUrl, toCytoscapeElements } from "../../core/graph/graph.utils";
+import { applyFilters, groupElements, groupLeaves, mergeGraph, pluralType, safeExternalUrl, toCytoscapeElements } from "../../core/graph/graph.utils";
+import { ThemeService } from "../../core/theme/theme.service";
+import { IconComponent, iconDataUri } from "../../shared/icon/icon.component";
+import { IconName } from "../../shared/icon/icons";
+
+/** Icon per entity type (Lucide); anything else gets a neutral dashed circle. */
+export const NODE_TYPE_ICONS: Readonly<Record<string, IconName>> = {
+  email: "mail",
+  username: "at-sign",
+  domain: "globe",
+  ip: "server",
+  profile: "user",
+  breach: "shield-x",
+};
+const KNOWN_NODE_TYPES = Object.keys(NODE_TYPE_ICONS);
+
+const prefersReducedMotion = (): boolean => {
+  try {
+    return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+};
 
 interface EntityPanelView {
   entity: EntityDetail["entity"];
@@ -37,191 +60,221 @@ interface EntityPanelView {
 @Component({
   selector: "app-graph-page",
   standalone: true,
-  imports: [CommonModule, RouterLink],
+  imports: [CommonModule, RouterLink, IconComponent],
   template: `
-    <section class="card">
-      <div class="topbar">
-        <div>
-          <h1>Investigation graph</h1>
-          <p class="muted">Click a node to inspect evidence. Use Expand to load neighbors one hop at a time.</p>
-        </div>
-        <div class="actions">
-          <a [routerLink]="['/timeline', investigationIdParam()]" [hidden]="!investigationIdParam()">Timeline</a>
-          <a [routerLink]="['/report', investigationIdParam()]" [hidden]="!investigationIdParam()">Report</a>
-          <a routerLink="/investigation">Back to investigations</a>
-        </div>
+    <header class="page-head">
+      <div>
+        <span class="eyebrow">Evidence board</span>
+        <h1>Investigation graph</h1>
+        <p class="muted">Click a node to inspect evidence. Hover to highlight its neighbors. Use Expand to load neighbors one hop at a time.</p>
       </div>
-    
-      <div class="layout">
-        <div class="graph-col">
-          <div class="controls card-lite">
-            <label>Minimum confidence: {{ minConfidence().toFixed(2) }}
-              <input type="range" min="0" max="1" step="0.05" [value]="minConfidence()" (input)="onConfidenceChange($event)" />
-            </label>
-            <div class="types">
-              <span class="muted">Node types:</span>
-              @for (t of nodeTypes(); track t) {
-                <label class="type-toggle">
-                  <input type="checkbox" [checked]="enabledTypes().has(t)" (change)="toggleType(t, $event)" />
-                  <span>{{ t }}</span>
-                </label>
-              }
-            </div>
-          </div>
-    
-          <div class="legend card-lite" aria-label="Legend">
-            <span class="legend-item"><span class="swatch email"></span>email</span>
-            <span class="legend-item"><span class="swatch username"></span>username</span>
-            <span class="legend-item"><span class="swatch domain"></span>domain</span>
-            <span class="legend-item"><span class="swatch profile"></span>profile</span>
-            <span class="legend-item"><span class="swatch breach"></span>breach</span>
-            <span class="legend-item"><span class="swatch ip"></span>ip</span>
-            <span class="legend-item"><span class="swatch warning"></span>warning border / ⚠</span>
-            <span class="legend-item"><span class="dashed"></span>low-confidence edge (&lt;0.6)</span>
-          </div>
-    
-          <div [hidden]="!truncated()" class="notice">Graph is truncated by the API (200-node cap). Some neighbors may be hidden.</div>
-          <div [hidden]="!limitMessage()" class="notice">{{ limitMessage() }}</div>
-    
-          <div class="cy-wrap">
-            <div
-              #cyContainer
-              class="cy-container"
-              aria-label="Investigation graph"
-              [attr.data-node-count]="nodes().length"
-              [attr.data-edge-count]="edges().length"
-            ></div>
-    
-            <div class="overlay" [hidden]="!(loading() || (!cyReady() && !error()))" role="status" aria-live="polite">
-              <div class="overlay-card muted">Loading graph...</div>
-            </div>
-            <div class="overlay" [hidden]="!error()">
-              <div class="overlay-card error-block">
-                <p class="error" role="alert">{{ error() }}</p>
-                <div class="actions">
-                  <button type="button" (click)="retry()">Retry</button>
-                  <a [hidden]="!notFound()" routerLink="/investigation">Back to investigations</a>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-    
-        <aside class="panel card-lite">
-          <h2>Node details</h2>
-          <p class="muted" [hidden]="selectedNodeId()">Select a node to view details.</p>
-    
-          <div [hidden]="!panelLoading()" class="muted">Loading entity...</div>
-          <div [hidden]="!panelError()" class="error">{{ panelError() }}</div>
-    
-          <div [hidden]="!selectedPanel()">
-            @if (selectedPanel(); as panel) {
-              <div class="panel-header">
-                <div>
-                  <div class="muted">{{ panel.entity.type }}</div>
-                  <div class="value">{{ panel.entity.value }}</div>
-                </div>
-                <button
-                  type="button"
-                  (click)="expandSelected()"
-                  [disabled]="!canExpandSelected()"
-                >Expand</button>
-              </div>
-              <div class="meta">
-                <div>Confidence: {{ panel.entity.confidence }}</div>
-                <div>First seen: {{ panel.entity.firstSeenAt | date:'medium' }}</div>
-                <div>Last seen: {{ panel.entity.lastSeenAt | date:'medium' }}</div>
-              </div>
-              <h3>Findings</h3>
-              @if (panel.findings.length === 0) {
-                <p class="muted">No findings.</p>
-              }
-              <ul class="list">
-                @for (f of panel.findings; track f) {
-                  <li>
-                    <div class="item-title">{{ f.title }}</div>
-                    <div class="muted">{{ f.category }} / {{ f.severity }} / {{ f.source }} / conf {{ f.confidence }}</div>
-                    @if (f.safeSourceUrl) {
-                      <a [href]="f.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
-                    }
-                  </li>
-                }
-              </ul>
-              <h3>Connections</h3>
-              @if (panel.connections.length === 0) {
-                <p class="muted">No connections.</p>
-              }
-              <ul class="list">
-                @for (c of panel.connections; track c) {
-                  <li>
-                    <div class="item-title">{{ c.direction }} {{ c.relationship }}: {{ c.other.value }} ({{ c.other.type }})</div>
-                    <div class="muted">Confidence: {{ c.confidence }}</div>
-                    @if (c.evidence.length > 0) {
-                      <div class="evidence">
-                        <div class="muted">Evidence</div>
-                        <ul class="list nested">
-                          @for (ev of c.evidence; track ev) {
-                            <li>
-                              <div>{{ ev.title }} - {{ ev.source }} ({{ ev.confidence }})</div>
-                              @if (ev.safeSourceUrl) {
-                                <a [href]="ev.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
-                              }
-                            </li>
-                          }
-                        </ul>
-                      </div>
-                    }
-                  </li>
-                }
-              </ul>
+      <nav class="actions" aria-label="Investigation pages">
+        <a [routerLink]="['/timeline', investigationIdParam()]" [hidden]="!investigationIdParam()"><app-icon name="clock" [size]="16" /> Timeline</a>
+        <a [routerLink]="['/report', investigationIdParam()]" [hidden]="!investigationIdParam()"><app-icon name="file-text" [size]="16" /> Report</a>
+        <a routerLink="/investigation">Back to investigations</a>
+      </nav>
+    </header>
+
+    <div class="layout">
+      <div class="graph-col">
+        <div class="controls card">
+          <label class="conf">Minimum confidence: <strong>{{ minConfidence().toFixed(2) }}</strong>
+            <input type="range" min="0" max="1" step="0.05" [value]="minConfidence()" (input)="onConfidenceChange($event)" />
+          </label>
+          <div class="types">
+            <span class="muted">Node types:</span>
+            @for (t of nodeTypes(); track t) {
+              <label class="type-toggle">
+                <input type="checkbox" [checked]="enabledTypes().has(t)" (change)="toggleType(t, $event)" />
+                <app-icon [name]="iconFor(t)" [size]="16" [style.color]="'var(--node-' + typeToken(t) + ')'" />
+                <span>{{ t }}</span>
+              </label>
             }
           </div>
-        </aside>
+          @if (groupList().length > 0 || expandedGroups().size > 0) {
+            <div class="groups" role="group" aria-label="Grouped nodes">
+              <span class="muted">Grouped:</span>
+              @for (g of groupList(); track g.id) {
+                <button type="button" class="group-btn" (click)="openGroup(g.id, g.parentId)">
+                  <app-icon [name]="iconFor(g.type)" [size]="14" /> Show {{ g.label }}
+                </button>
+              }
+              @if (expandedGroups().size > 0) {
+                <button type="button" class="group-btn regroup" (click)="collapseGroups()">Regroup all</button>
+              }
+            </div>
+          }
+        </div>
+
+        <details class="legend card" open>
+          <summary><app-icon name="chevron-down" [size]="16" class="chev" /> Legend</summary>
+          <ul class="legend-list" aria-label="Legend">
+            @for (t of legendTypes; track t) {
+              <li class="legend-item"><app-icon [name]="iconFor(t)" [size]="16" [style.color]="'var(--node-' + t + ')'" /> {{ t }}</li>
+            }
+            <li class="legend-item"><span class="swatch warning" aria-hidden="true"></span> warning border / ⚠</li>
+            <li class="legend-item"><span class="dashed" aria-hidden="true"></span> low-confidence edge (&lt;0.6)</li>
+            <li class="legend-item"><span class="ring" aria-hidden="true"></span> selected node</li>
+            <li class="legend-item"><span class="stack" aria-hidden="true"></span> group: many similar items, click to open</li>
+          </ul>
+        </details>
+
+        <div [hidden]="!truncated()" class="notice" role="note">Graph is truncated by the API (200-node cap). Some neighbors may be hidden.</div>
+        <div [hidden]="!limitMessage()" class="notice" role="note">{{ limitMessage() }}</div>
+
+        <div class="cy-wrap">
+          <div
+            #cyContainer
+            class="cy-container"
+            aria-label="Investigation graph"
+            [attr.data-node-count]="nodes().length"
+            [attr.data-edge-count]="edges().length"
+          ></div>
+
+          <div class="overlay" [hidden]="!(loading() || (!cyReady() && !error()))" role="status" aria-live="polite">
+            <div class="overlay-card"><span class="skeleton sk-dot" aria-hidden="true"></span> Loading graph...</div>
+          </div>
+          <div class="overlay" [hidden]="!error()">
+            <div class="overlay-card error-block">
+              <p class="error" role="alert">{{ error() }}</p>
+              <div class="actions">
+                <button type="button" (click)="retry()">Retry</button>
+                <a [hidden]="!notFound()" routerLink="/investigation">Back to investigations</a>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-    </section>
+
+      <aside class="panel card pinned">
+        <span class="eyebrow">Exhibit</span>
+        <h2>Node details</h2>
+        <p class="muted" [hidden]="selectedNodeId()">Select a node to view details.</p>
+
+        <div [hidden]="!panelLoading()" class="muted" role="status">Loading entity...</div>
+        <div [hidden]="!panelError()" class="error">{{ panelError() }}</div>
+
+        <div [hidden]="!selectedPanel()">
+          @if (selectedPanel(); as panel) {
+            <div class="panel-header">
+              <div>
+                <div class="muted type-line"><app-icon [name]="iconFor(panel.entity.type)" [size]="16" /> {{ panel.entity.type }}</div>
+                <div class="value">{{ panel.entity.value }}</div>
+              </div>
+              <button
+                type="button"
+                (click)="expandSelected()"
+                [disabled]="!canExpandSelected()"
+              >Expand</button>
+            </div>
+            <div class="meta">
+              <div>Confidence: {{ panel.entity.confidence }}</div>
+              <div>First seen: {{ panel.entity.firstSeenAt | date:'medium' }}</div>
+              <div>Last seen: {{ panel.entity.lastSeenAt | date:'medium' }}</div>
+            </div>
+            <h3>Findings</h3>
+            @if (panel.findings.length === 0) {
+              <p class="muted">No findings.</p>
+            }
+            <ul class="list">
+              @for (f of panel.findings; track f) {
+                <li>
+                  <div class="item-title">{{ f.title }}</div>
+                  <div class="muted small"><span class="chip sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.category }} / {{ f.source }} / conf {{ f.confidence }}</div>
+                  @if (f.safeSourceUrl) {
+                    <a [href]="f.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
+                  }
+                </li>
+              }
+            </ul>
+            <h3>Connections</h3>
+            @if (panel.connections.length === 0) {
+              <p class="muted">No connections.</p>
+            }
+            <ul class="list">
+              @for (c of panel.connections; track c) {
+                <li>
+                  <div class="item-title">{{ c.direction }} {{ c.relationship }}: {{ c.other.value }} ({{ c.other.type }})</div>
+                  <div class="muted small">Confidence: {{ c.confidence }}</div>
+                  @if (c.evidence.length > 0) {
+                    <div class="evidence">
+                      <div class="muted small">Evidence</div>
+                      <ul class="list nested">
+                        @for (ev of c.evidence; track ev) {
+                          <li>
+                            <div>{{ ev.title }} - {{ ev.source }} ({{ ev.confidence }})</div>
+                            @if (ev.safeSourceUrl) {
+                              <a [href]="ev.safeSourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
+                            }
+                          </li>
+                        }
+                      </ul>
+                    </div>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      </aside>
+    </div>
     `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      .topbar { display:flex; justify-content:space-between; gap:1rem; align-items:flex-start; }
-      .layout { display:grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap:1rem; }
+      .page-head { display:flex; justify-content:space-between; gap:var(--sp-3); align-items:flex-start; flex-wrap:wrap; margin-bottom:var(--sp-3); }
+      .page-head p { margin:var(--sp-1) 0 0; }
+      .page-head a, .actions a { display:inline-flex; gap:var(--sp-1); align-items:center; }
+      .layout { display:grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap:var(--sp-4); }
       .graph-col { min-width: 0; }
       .cy-wrap { position: relative; }
-      .cy-container { width:100%; height:62vh; min-height:360px; border:1px solid #dbe2ea; border-radius:8px; background:#fbfdff; }
-      .overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(255,255,255,0.72); border-radius:8px; padding:1rem; }
+      /* cork board behind the graph */
+      .cy-container {
+        width:100%; height:70vh; min-height:70vh; border:1px solid var(--border); border-radius:var(--radius);
+        background-color:var(--surface-2);
+        background-image:
+          radial-gradient(ellipse at center, transparent 50%, var(--vignette) 100%),
+          radial-gradient(var(--board-dot) 1.2px, transparent 1.8px),
+          radial-gradient(var(--board-dot) 1.2px, transparent 1.8px);
+        background-size:100% 100%, 9px 9px, 13px 13px;
+        background-position:0 0, 0 0, 4px 6px;
+        box-shadow:inset 0 0 0 6px var(--surface), inset 0 0 0 7px var(--border), var(--shadow-1);
+      }
+      .overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:color-mix(in srgb, var(--bg) 70%, transparent); border-radius:var(--radius); padding:var(--sp-4); }
       .overlay[hidden] { display:none !important; }
-      .overlay-card { background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem 1rem; max-width:min(560px, 100%); }
-      .card-lite { border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem; background:#fff; }
-      .controls { margin-bottom:0.75rem; display:grid; gap:0.5rem; }
-      .types { display:flex; flex-wrap:wrap; gap:0.5rem 1rem; align-items:center; }
-      .type-toggle { display:inline-flex; gap:0.35rem; align-items:center; font-weight:500; }
+      .overlay-card { display:flex; gap:var(--sp-2); align-items:center; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:var(--sp-3) var(--sp-4); max-width:min(560px, 100%); box-shadow:var(--shadow-2); }
+      .sk-dot { width:1rem; height:1rem; border-radius:50%; display:inline-block; }
+      .controls { display:grid; gap:var(--sp-2); margin-bottom:var(--sp-3); padding:var(--sp-3); }
+      .conf { display:grid; gap:var(--sp-1); }
+      .types { display:flex; flex-wrap:wrap; gap:var(--sp-2) var(--sp-4); align-items:center; }
+      .type-toggle { display:inline-flex; gap:var(--sp-1); align-items:center; }
       .type-toggle input { width:auto; }
-      .legend { display:flex; flex-wrap:wrap; gap:0.5rem 1rem; margin-bottom:0.75rem; font-size:0.9rem; }
-      .legend-item { display:inline-flex; gap:0.35rem; align-items:center; }
-      .swatch { width:12px; height:12px; display:inline-block; border:1px solid #334155; }
-      .swatch.email { background:#2563eb; border-radius:50%; }
-      .swatch.username { background:#16a34a; border-radius:2px; transform:rotate(45deg); }
-      .swatch.domain { background:#ea580c; clip-path: polygon(50% 0, 100% 38%, 82% 100%, 18% 100%, 0 38%); border:none; }
-      .swatch.profile { background:#7c3aed; border-radius:2px; }
-      .swatch.breach { background:#dc2626; clip-path: polygon(50% 0, 0 100%, 100% 100%); border:none; }
-      .swatch.ip { background:#0891b2; clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); border:none; }
-      .swatch.warning { background:#fff; border:3px solid #dc2626; border-radius:50%; width:10px; height:10px; }
-      .dashed { width:20px; border-top:2px dashed #475569; display:inline-block; }
-      .notice { padding:0.5rem 0.75rem; background:#fff7ed; border:1px solid #fdba74; color:#9a3412; border-radius:6px; margin-bottom:0.75rem; }
-      .panel { max-height:72vh; overflow:auto; }
-      .panel-header { display:flex; justify-content:space-between; gap:0.75rem; align-items:flex-start; margin-bottom:0.5rem; }
+      .legend { padding:var(--sp-2) var(--sp-3); margin-bottom:var(--sp-3); }
+      .legend summary { cursor:pointer; display:inline-flex; gap:var(--sp-1); align-items:center; font-weight:600; list-style:none; }
+      .legend summary::-webkit-details-marker { display:none; }
+      .legend:not([open]) .chev { transform:rotate(-90deg); }
+      .chev { transition:transform var(--dur) ease; }
+      .legend-list { list-style:none; margin:var(--sp-2) 0 0; padding:0; display:flex; flex-wrap:wrap; gap:var(--sp-2) var(--sp-4); font-size:var(--fs-sm); }
+      .legend-item { display:inline-flex; gap:var(--sp-1); align-items:center; }
+      .groups { display:flex; flex-wrap:wrap; gap:var(--sp-2); align-items:center; }
+      .group-btn { display:inline-flex; gap:var(--sp-1); align-items:center; padding:0.2rem 0.6rem; font-size:var(--fs-sm); border-radius:var(--radius-pill); }
+      .regroup { border-style:dashed; }
+      .notice { padding:var(--sp-2) var(--sp-3); background:var(--surface-2); border:1px solid var(--warning); color:var(--text); border-radius:var(--radius-sm); margin-bottom:var(--sp-3); }
+      .panel { max-height:calc(70vh + 220px); overflow:auto; margin:0; }
+      .panel-header { display:flex; justify-content:space-between; gap:var(--sp-3); align-items:flex-start; margin-bottom:var(--sp-2); }
+      .type-line { display:inline-flex; gap:var(--sp-1); align-items:center; }
       .value { font-weight:600; word-break:break-word; }
-      .meta { font-size:0.9rem; color:#334155; display:grid; gap:0.15rem; margin-bottom:0.75rem; }
-      .list { list-style:none; padding:0; margin:0.25rem 0 0.75rem; display:grid; gap:0.5rem; }
-      .list li { border-top:1px solid #e2e8f0; padding-top:0.5rem; }
-      .list.nested li { border-top:none; padding-top:0.25rem; }
+      .meta { font-size:var(--fs-sm); color:var(--text-muted); display:grid; gap:0.15rem; margin-bottom:var(--sp-3); }
+      .small { font-size:var(--fs-sm); }
+      .list { list-style:none; padding:0; margin:var(--sp-1) 0 var(--sp-3); display:grid; gap:var(--sp-2); }
+      .list li { border-top:1px solid var(--border); padding-top:var(--sp-2); }
+      .list.nested li { border-top:none; padding-top:var(--sp-1); }
       .item-title { font-weight:500; word-break:break-word; }
-      .evidence { margin-top:0.35rem; }
-      .error-block { margin:0.75rem 0; }
-      h3 { margin:0.75rem 0 0.25rem; font-size:1rem; }
+      .evidence { margin-top:var(--sp-1); }
+      .error-block { display:block; margin:var(--sp-3) 0; }
+      h3 { margin:var(--sp-3) 0 var(--sp-1); font-size:var(--fs-md); }
       @media (max-width: 900px) {
         .layout { grid-template-columns: 1fr; }
-        .cy-container { height:50vh; min-height:300px; }
         .panel { max-height:none; }
       }
     `,
@@ -233,6 +286,8 @@ export class GraphPage implements AfterViewInit, OnDestroy {
   private readonly ngZone = inject(NgZone);
   private readonly destroyRef = inject(DestroyRef);
   private readonly cyContainer = viewChild.required<ElementRef<HTMLDivElement>>("cyContainer");
+  private readonly themeService = inject(ThemeService);
+  readonly legendTypes = KNOWN_NODE_TYPES;
 
   cy?: Core;
   private resizeObserver?: ResizeObserver;
@@ -261,6 +316,28 @@ export class GraphPage implements AfterViewInit, OnDestroy {
 
   readonly nodes = signal<GraphNode[]>([]);
   readonly edges = signal<GraphEdge[]>([]);
+  /** Group ids the user opened ("group:<parentId>:<type>"). */
+  readonly expandedGroups = signal<Set<string>>(new Set());
+  /** Node to re-layout around after a group opens. */
+  private layoutFocusId: string | null = null;
+
+  /** What the canvas shows: filters first, then large sets of same-type leaves collapse into groups. */
+  readonly display = computed(() => {
+    const nodes = this.nodes();
+    const edges = this.edges();
+    const { visibleNodeIds, visibleEdgeIds } = applyFilters(nodes, edges, {
+      minConfidence: this.minConfidence(),
+      enabledTypes: this.enabledTypes(),
+    });
+    return groupLeaves(
+      nodes.filter((n) => visibleNodeIds.has(n.id)),
+      edges.filter((e) => visibleEdgeIds.has(e.id)),
+      { seedId: this.seedId(), expanded: this.expandedGroups() }
+    );
+  });
+  readonly groupList = computed(() =>
+    this.display().groups.map((g) => ({ id: g.id, parentId: g.parentId, label: `${g.memberIds.length} ${pluralType(g.type, g.memberIds.length)}`, type: g.type }))
+  );
 
   readonly canExpandSelected = computed(() => {
     const id = this.selectedNodeId();
@@ -273,12 +350,19 @@ export class GraphPage implements AfterViewInit, OnDestroy {
   constructor() {
     effect(() => {
       const ready = this.cyReady();
-      const nodes = this.nodes();
-      const edges = this.edges();
+      const display = this.display();
       const seedId = this.seedId();
       const layoutVersion = this.layoutVersion();
       if (!ready || !this.cy) return;
-      this.syncGraphToCy(nodes, edges, seedId, layoutVersion);
+      untracked(() => this.syncGraphToCy(display, seedId, layoutVersion));
+    });
+
+    // re-read the theme tokens when the theme changes
+    effect(() => {
+      this.themeService.theme();
+      if (!this.cyReady() || !this.cy) return;
+      const cy = this.cy;
+      this.ngZone.runOutsideAngular(() => cy.style(this.cyStyle()));
     });
 
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
@@ -338,8 +422,28 @@ export class GraphPage implements AfterViewInit, OnDestroy {
         wheelSensitivity: 0.2,
       });
 
+      // hover highlights the neighborhood and dims the rest (classes only)
+      this.cy.on("mouseover", "node", (evt) => {
+        const cy = this.cy;
+        if (!cy) return;
+        cy.batch(() => {
+          cy.elements().addClass("dimmed");
+          evt.target.closedNeighborhood().removeClass("dimmed").addClass("highlighted");
+        });
+      });
+      this.cy.on("mouseout", "node", () => {
+        const cy = this.cy;
+        if (!cy) return;
+        cy.batch(() => cy.elements().removeClass("dimmed highlighted"));
+      });
+
       this.cy.on("tap", "node", (evt) => {
         const nodeId = String(evt.target.id());
+        if (evt.target.data("isGroup")) {
+          const parentId = String(evt.target.data("parentId"));
+          this.ngZone.run(() => this.openGroup(nodeId, parentId));
+          return;
+        }
         this.ngZone.run(() => this.selectNode(nodeId));
       });
       this.cy.on("tap", (evt) => {
@@ -376,7 +480,17 @@ export class GraphPage implements AfterViewInit, OnDestroy {
   onConfidenceChange(event: Event): void {
     const value = Number((event.target as HTMLInputElement).value);
     this.minConfidence.set(Number.isFinite(value) ? value : 0);
-    this.applyVisibility();
+  }
+
+  openGroup(id: string, parentId: string): void {
+    const next = new Set(this.expandedGroups());
+    next.add(id);
+    this.layoutFocusId = parentId;
+    this.expandedGroups.set(next);
+  }
+
+  collapseGroups(): void {
+    this.expandedGroups.set(new Set());
   }
 
   toggleType(type: string, event: Event): void {
@@ -385,7 +499,6 @@ export class GraphPage implements AfterViewInit, OnDestroy {
     if (checked) next.add(type);
     else next.delete(type);
     this.enabledTypes.set(next);
-    this.applyVisibility();
   }
 
   expandSelected(): void {
@@ -434,6 +547,7 @@ export class GraphPage implements AfterViewInit, OnDestroy {
     this.selectedNodeId.set(null);
     this.selectedPanel.set(null);
     this.expandedNodeIds.set(new Set());
+    this.expandedGroups.set(new Set());
     this.pendingExpandId = null;
     this.lastLayoutVersion = 0;
     this.entitySub?.unsubscribe();
@@ -463,26 +577,46 @@ export class GraphPage implements AfterViewInit, OnDestroy {
       });
   }
 
-  private syncGraphToCy(nodes: GraphNode[], edges: GraphEdge[], seedId: string | null, layoutVersion: number): void {
+  private syncGraphToCy(display: ReturnType<typeof groupLeaves>, seedId: string | null, layoutVersion: number): void {
     const cy = this.cy;
     if (!cy) return;
-    const elements = toCytoscapeElements(nodes, edges) as ElementDefinition[];
+    const elements = [
+      ...toCytoscapeElements(display.nodes, display.edges),
+      ...groupElements(display.groups),
+    ] as ElementDefinition[];
     const desiredIds = new Set(elements.map((e) => String((e.data as any)["id"])));
     const shouldLayout = layoutVersion !== this.lastLayoutVersion;
     this.lastLayoutVersion = layoutVersion;
+    const focusId = this.layoutFocusId;
+    this.layoutFocusId = null;
+
+    // first neighbour of each node, to place new nodes next to it instead of at 0,0
+    const neighbour = new Map<string, string>();
+    for (const el of elements) {
+      const d = el.data as any;
+      if (!d.source) continue;
+      if (!neighbour.has(d.source)) neighbour.set(String(d.source), String(d.target));
+      if (!neighbour.has(d.target)) neighbour.set(String(d.target), String(d.source));
+    }
 
     this.ngZone.runOutsideAngular(() => {
       cy.batch(() => {
         cy.elements().forEach((el) => {
           if (!desiredIds.has(el.id())) el.remove();
         });
-
         for (const el of elements) {
           const id = String((el.data as any)["id"]);
           const existing = cy.getElementById(id);
           const classes = typeof el.classes === "string" ? el.classes : "";
           if (existing.empty()) {
-            cy.add(el);
+            const anchor = neighbour.get(id);
+            const at = anchor && !(el.data as any).source ? cy.getElementById(anchor) : null;
+            if (at && at.nonempty() && at.isNode()) {
+              const p = at.position();
+              cy.add({ ...el, position: { x: p.x + (Math.random() - 0.5) * 60, y: p.y + (Math.random() - 0.5) * 60 } });
+            } else {
+              cy.add(el);
+            }
           } else {
             existing.data(el.data);
             existing.classes(classes);
@@ -490,51 +624,48 @@ export class GraphPage implements AfterViewInit, OnDestroy {
         }
       });
 
-      this.applyVisibilityToCy(cy);
-
-      if (shouldLayout && nodes.length > 0) {
-        const focusId = this.selectedNodeId();
-        const focus = focusId ? cy.getElementById(focusId) : cy.collection();
-        const isInitial = cy.nodes().length === nodes.length && this.expandedNodeIds().size === 0;
+      const animate = !prefersReducedMotion();
+      if (shouldLayout && display.nodes.length + display.groups.length > 0) {
+        const focusSel = untracked(() => this.selectedNodeId());
+        const focus = focusSel ? cy.getElementById(focusSel) : cy.collection();
+        const isInitial = untracked(() => this.expandedNodeIds().size === 0);
         if (isInitial || focus.empty()) {
           cy.layout({
             name: "concentric",
             animate: false,
             fit: true,
-            padding: 30,
-            concentric: (node: any) => (seedId && String(node.id()) === seedId ? 2 : 1),
+            padding: 40,
+            concentric: (node: any) => (seedId && String(node.id()) === seedId ? 3 : node.data("isGroup") ? 2 : 1),
             levelWidth: () => 1,
+            minNodeSpacing: 18,
           }).run();
         } else {
           focus.closedNeighborhood("node").layout({
             name: "cose",
-            animate: false,
+            animate,
+            animationDuration: 200,
             fit: false,
             nodeDimensionsIncludeLabels: true,
             padding: 20,
           }).run();
-          cy.fit(cy.nodes(":visible"), 30);
+          cy.fit(cy.nodes(), 30);
+        }
+      } else if (focusId) {
+        // a group opened: spread its members around the parent
+        const parent = cy.getElementById(focusId);
+        if (parent.nonempty()) {
+          parent.closedNeighborhood("node").layout({
+            name: "concentric",
+            animate,
+            animationDuration: 220,
+            fit: false,
+            concentric: (node: any) => (String(node.id()) === focusId ? 2 : 1),
+            levelWidth: () => 1,
+            boundingBox: { x1: parent.position().x - 260, y1: parent.position().y - 260, w: 520, h: 520 },
+            minNodeSpacing: 10,
+          }).run();
         }
       }
-    });
-  }
-
-  private applyVisibility(): void {
-    const cy = this.cy;
-    if (!cy) return;
-    this.ngZone.runOutsideAngular(() => this.applyVisibilityToCy(cy));
-  }
-
-  private applyVisibilityToCy(cy: Core): void {
-    const { visibleNodeIds, visibleEdgeIds } = applyFilters(this.nodes(), this.edges(), {
-      minConfidence: this.minConfidence(),
-      enabledTypes: this.enabledTypes(),
-    });
-    cy.nodes().forEach((n) => {
-      n.style("display", visibleNodeIds.has(n.id()) ? "element" : "none");
-    });
-    cy.edges().forEach((e) => {
-      e.style("display", visibleEdgeIds.has(e.id()) ? "element" : "none");
     });
   }
 
@@ -594,45 +725,93 @@ export class GraphPage implements AfterViewInit, OnDestroy {
     });
   };
 
+  /** Cytoscape style from the current theme tokens (CSS custom properties on <html>). */
   private cyStyle(): any[] {
+    const css = getComputedStyle(document.documentElement);
+    const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+    const text = token("--text", "#f3ead9");
+    const surface = token("--surface", "#221c16");
+    const muted = token("--text-muted", "#c7b9a3");
+    const primary = token("--primary", "#ff8a7a");
+    const focus = token("--focus", "#f6c453");
+    const danger = token("--danger", "#ff8a7a");
+    const thread = token("--thread", "#e0503f");
+    // unknown types keep the base style (neutral dashed-circle icon)
+    const typeStyles = KNOWN_NODE_TYPES.map((t) => {
+      const color = token(`--node-${t}`, muted);
+      return { selector: `node.${t}`, style: { "border-color": color, "background-image": iconDataUri(this.iconFor(t), color) } };
+    });
     return [
       {
         selector: "node",
         style: {
           label: "data(label)",
           "font-size": 10,
-          color: "#0f172a",
+          color: text,
           "text-valign": "bottom",
           "text-margin-y": 6,
           "text-wrap": "ellipsis",
-          "text-max-width": 90,
+          "text-max-width": 110,
+          "text-background-color": surface,
+          "text-background-opacity": 0.85,
+          "text-background-padding": 3,
+          "text-background-shape": "roundrectangle",
           width: "data(size)",
           height: "data(size)",
+          shape: "ellipse",
+          "background-color": surface,
+          "background-image": iconDataUri("circle-dashed", muted),
+          "background-fit": "none",
+          "background-width": "55%",
+          "background-height": "55%",
           "border-width": 2,
-          "border-color": "#334155",
-          "background-color": "#64748b",
+          "border-color": muted,
+          "transition-property": "opacity",
+          "transition-duration": prefersReducedMotion() ? 0 : 150,
         },
       },
-      { selector: "node.email", style: { "background-color": "#2563eb", shape: "ellipse" } },
-      { selector: "node.username", style: { "background-color": "#16a34a", shape: "diamond" } },
-      { selector: "node.domain", style: { "background-color": "#ea580c", shape: "pentagon" } },
-      { selector: "node.profile", style: { "background-color": "#7c3aed", shape: "round-rectangle" } },
-      { selector: "node.breach", style: { "background-color": "#dc2626", shape: "triangle" } },
-      { selector: "node.ip", style: { "background-color": "#0891b2", shape: "hexagon" } },
-      { selector: "node.warning", style: { "border-width": 4, "border-color": "#dc2626" } },
-      { selector: "node:selected", style: { "border-width": 4, "border-color": "#0f172a" } },
+      ...typeStyles,
+      { selector: "node.warning", style: { "border-width": 4, "border-color": danger } },
+      { selector: "node:selected", style: { "overlay-color": focus, "overlay-opacity": 0.25, "overlay-padding": 8, "border-width": 4, "border-color": focus } },
       {
         selector: "edge",
         style: {
           width: "data(width)",
-          "line-color": "#94a3b8",
-          "target-arrow-color": "#94a3b8",
+          "line-color": thread,
+          "target-arrow-color": thread,
           "target-arrow-shape": "triangle",
+          "arrow-scale": 1.1,
           "curve-style": "bezier",
+          opacity: 0.7,
+          "transition-property": "opacity",
+          "transition-duration": prefersReducedMotion() ? 0 : 150,
         },
       },
       { selector: "edge.low-confidence", style: { "line-style": "dashed" } },
+      {
+        selector: "node.group",
+        style: {
+          shape: "round-rectangle",
+          "border-style": "double",
+          "border-width": 6,
+          "font-size": 12,
+          "font-weight": "bold",
+          "background-width": "45%",
+          "background-height": "45%",
+        },
+      },
+      { selector: "edge.group-edge", style: { "line-style": "solid", opacity: 0.9 } },
+      { selector: ".dimmed", style: { opacity: 0.15 } },
+      { selector: "edge.highlighted", style: { "line-color": primary, "target-arrow-color": primary, opacity: 1 } },
     ];
+  }
+
+  iconFor(type: string): IconName {
+    return NODE_TYPE_ICONS[type] ?? "circle-dashed";
+  }
+
+  typeToken(type: string): string {
+    return KNOWN_NODE_TYPES.includes(type) ? type : "other";
   }
 
   private getErrorMessage(err: unknown, fallback: string): string {

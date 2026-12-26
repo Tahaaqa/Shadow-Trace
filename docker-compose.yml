@@ -25,6 +25,8 @@ services:
         required: false
     environment:
       MONGODB_URI: mongodb://mongodb:27017/shadowtrace
+      SPIDERFOOT_BASE_URL: http://spiderfoot:5001
+      MAIGRET_BASE_URL: http://maigret:8001
     ports:
       - "3000:3000"
     depends_on:
@@ -33,6 +35,59 @@ services:
     volumes:
       - ./backend:/app
       - /app/node_modules
+
+  spiderfoot:
+    # Official repo pinned to a commit: the v4.0 tag's Dockerfile no longer builds.
+    build:
+      context: https://github.com/smicallef/spiderfoot.git#0f815a203afebf05c98b605dba5cf0475a0ee5fd
+    container_name: shadowtrace-spiderfoot
+    restart: unless-stopped
+    environment:
+      # Only these two values reach this container; set them in .env (no defaults: start fails if empty).
+      SPIDERFOOT_USER: ${SPIDERFOOT_USER:-}
+      SPIDERFOOT_PASSWORD: ${SPIDERFOOT_PASSWORD:-}
+    # Enables SpiderFoot's digest auth by writing $SPIDERFOOT_DATA/passwd, then starts the web UI.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        : "$${SPIDERFOOT_USER:?SPIDERFOOT_USER is required}" &&
+        : "$${SPIDERFOOT_PASSWORD:?SPIDERFOOT_PASSWORD is required}" &&
+        umask 077 &&
+        printf '%s:%s\n' "$$SPIDERFOOT_USER" "$$SPIDERFOOT_PASSWORD" > /var/lib/spiderfoot/passwd &&
+        exec /opt/venv/bin/python sf.py -l 0.0.0.0:5001
+    command: []
+    ports:
+      - "127.0.0.1:5001:5001"
+    volumes:
+      - spiderfoot_data:/var/lib/spiderfoot
+    healthcheck:
+      test:
+        - CMD
+        - /opt/venv/bin/python
+        - -c
+        - "import os,urllib.request as u;m=u.HTTPPasswordMgrWithDefaultRealm();m.add_password(None,'http://127.0.0.1:5001',os.environ['SPIDERFOOT_USER'],os.environ['SPIDERFOOT_PASSWORD']);u.build_opener(u.HTTPDigestAuthHandler(m)).open('http://127.0.0.1:5001/ping',timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  maigret:
+    # FastAPI wrapper around Maigret 0.6.6 (pinned). No published ports: only node-api reaches it on the
+    # compose network. Not an "internal: true" network, because Maigret needs outbound internet to check sites.
+    build:
+      context: ./maigret
+      target: runtime
+    container_name: shadowtrace-maigret
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   angular-web:
     build:
@@ -50,3 +105,4 @@ services:
 
 volumes:
   mongodb_data:
+  spiderfoot_data:

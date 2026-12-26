@@ -14,8 +14,9 @@ import {
 } from './scan.models';
 import { POLL_SCHEDULER, pollUntil } from './scan.poller';
 
-export const SCAN_POLL_INTERVAL_MS = 1500;
-export const SCAN_MAX_POLLS = 60;
+// real SpiderFoot scans take minutes: 3 s x 200 polls = 10 min, the server-side SpiderFoot timeout
+export const SCAN_POLL_INTERVAL_MS = 3000;
+export const SCAN_MAX_POLLS = 200;
 export const SCAN_MAX_CONSECUTIVE_ERRORS = 3;
 
 export type StartErrorResult = { resumeScanId: string } | { status: number; message: string };

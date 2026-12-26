@@ -1,10 +1,9 @@
-﻿import request from "supertest";
+import request from "supertest";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import { app, registerAndLogin, makeAccessToken } from "./helpers";
 import { env } from "../src/config/env";
 import { Entity, Event, Finding, Investigation, Scan, Session, User } from "../src/models";
-import { seedAll } from "../src/scripts/seed";
 import { SyntheticProvider } from "../src/providers/synthetic.provider";
 import { recoverInterruptedScans } from "../src/services/scan.service";
 
@@ -203,10 +202,7 @@ describe("scan pipeline", () => {
     expect(ev).toBeTruthy();
   });
 
-  it("9. seed findings survive a scan (binding item 1)", async () => {
-    process.env.SEED_ADMIN_PASSWORD = "SeedAdminPassword123!";
-    process.env.SEED_INVESTIGATOR_PASSWORD = "SeedInvestigator123!";
-    await seedAll();
+  it("9. findings from other sources survive a scan (binding item 1)", async () => {
     const token = await auth("seedscan@example.com");
     const myInv = await createInvestigation(token, "synthetic.user@example.com");
     await Finding.create({

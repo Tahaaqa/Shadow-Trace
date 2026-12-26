@@ -4,4 +4,4 @@ fastapi==0.164.0
 uvicorn==0.54.0
 # fastapi requires opentelemetry-api>=1.44.0 (unbounded); 1.46.0 (2026-12-04) changed _logs.get_logger and breaks
 # fastapi 0.164.0 requests, so pin the last >=14-day-old compatible release
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
